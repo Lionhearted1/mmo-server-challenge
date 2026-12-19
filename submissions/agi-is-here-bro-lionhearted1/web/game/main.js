@@ -26,7 +26,7 @@ import { MEMES } from '../render/memes.js';
 import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor } from '../render/rides.js';
 
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 };
+const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 }, LAND_NEAR = 24;
 const HQ_ROOMS = ['basement', 'cafe', 'cowork', 'penthouse', 'volcano'], STAFF = ['intern', 'dev', 'prompt', 'hr'];
 const WORLD = 10000, TICK_MS = 50, SPEED = 100;
 const COLD_EMAIL = ['Left on read.', 'A polite "not a fit right now".', 'They want a coffee chat!', 'A partner replied personally!', 'Term sheet energy!', 'A16-something wants a call!'];
@@ -613,7 +613,10 @@ class App {
     let dx = 0, dy = 0;
     if (d > 3) { dx = Math.round(ex / d * 8) / 8; dy = Math.round(ey / d * 8) / 8; }
     if (dx !== this.sentDir[0] || dy !== this.sentDir[1]) { this.sentDir = [dx, dy]; this.net.move(++this.moveSeq, dx, dy); }
-    if (t >= rideEnd(r) && (d <= 3 || t > rideEnd(r) + 60)) {
+    // land once close enough (network delay makes the last few units overshoot back and forth) and on a cell
+    // where walking is allowed, so the switch back to layer 0 can't be refused; never hold the player long
+    const walkable = r.mode !== 'fly' || !this.walls?.[cellOf(me.y) * CITY_N + cellOf(me.x)];
+    if (t >= rideEnd(r) && ((d <= LAND_NEAR && walkable) || t > rideEnd(r) + 5)) {
       this.stop();
       if (r.mode === 'fly') this.net.layer(++this.layerSeq, 0);
       this.net.rideEnd();
