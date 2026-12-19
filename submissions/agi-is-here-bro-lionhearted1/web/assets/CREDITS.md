@@ -15,9 +15,11 @@ Every asset: source, author, licence. The asset build scripts named below (`buil
 | UI sounds (`sfx/ui/*.wav`, listed in `sfx/ui/sounds.json`): 33 blips, chimes and transition stings synthesized in code (pulse, stepped wave and noise channels), no samples, our own tunes | `build_sfx.py` | this project | MIT (ours) |
 | City music (`music/city/*.mp3`, 11 tracks) and vehicle sounds (`sfx/vehicles/*.wav`) | synthesized in code from note scripts (`build_music.py`, `build_vehicle_sfx.py`), no samples | this project | MIT (ours) |
 | Poach mini-game music (`music/poach/funny-game.mp3`): "Funny Bouncy Cartoon Mischief" | Pixabay, https://pixabay.com/music/cartoons-funny-bouncy-cartoon-mischief-578469/ | the track's Pixabay author | Pixabay Content License (not MIT) |
-| Crowd reactions (`sfx/crowd/clap.mp3`, `yeah.mp3`, `happy_ohh.mp3`, `ohoh.mp3`) | cut from a crowd sound-effect video, https://www.youtube.com/watch?v=Vw9MCNbFggI | the video's owner | theirs (not MIT); removed on request |
-| Crowd gasp (`sfx/crowd/shocked.mp3`) | cut from a crowd gasp sound-effect video, https://www.youtube.com/watch?v=SP6T_RjPBZg | the video's owner | theirs (not MIT); removed on request |
-| Meme emotes (`memes_custom/*-crude.png`, packed into `memes.png`) | hand-drawn for this project as parodies of well-known meme formats | drawings ours; the formats and any likenesses belong to their owners | not MIT: parody and commentary, removed on request |
+| Crowd cheer (`sfx/crowd/cheer.mp3`): a pitch or duel starts | Pixabay, https://pixabay.com/users/storegraphic-49061086/ | storegraphic | Pixabay Content License (not MIT) |
+| Crowd boo (`sfx/crowd/boo.mp3`): a flopped pitch, a lost duel | Pixabay, https://pixabay.com/users/dragon-studio-38165424/ | dragon-studio | Pixabay Content License (not MIT) |
+| Crowd shocked (`sfx/crowd/shocked.mp3`): outside the green, a typo, falling behind | Pixabay, https://pixabay.com/users/freesound_community-46691455/ | freesound_community | Pixabay Content License (not MIT) |
+| Crowd yeah (`sfx/crowd/yeahh.mp3`): wins, closes, taking the lead | Pixabay, https://pixabay.com/sound-effects/people-crowd-cheering-sound-effect-258730/ | not listed on Pixabay | Pixabay Content License (not MIT) |
+| Meme emotes (`memes_custom/*.png`, built into `memes.png`, `memes_hd.png` and `memes.json` by the art branch's `build_memes.py`) | hand-drawn for this project | this project | MIT (ours) |
 | Game library `lib/phaser.min.js` (Phaser 3.90.0) | https://phaser.io (licence in `lib/PHASER-LICENSE.txt`) | Richard Davey, Phaser Studio Inc. | MIT |
 | Chart library `lib/lightweight-charts.standalone.production.js` | Lightweight Charts, https://github.com/tradingview/lightweight-charts (licence in `lib/LIGHTWEIGHT-CHARTS-LICENSE.txt`) | TradingView, Inc. (https://www.tradingview.com; the in-chart logo is turned off, so this is the attribution) | Apache-2.0 |
 

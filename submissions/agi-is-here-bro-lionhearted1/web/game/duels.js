@@ -87,7 +87,7 @@ export class Duels {
     closeModals();
     this.waitingFor = null;
     this.live = { opp: s, chars: 0, oppChars: 0, errors: 0, ahead: null, half: false };
-    sfx.play('crowd_clap'); sfx.loopStart('crowd_clap');
+    sfx.play('crowd_cheer'); sfx.loopStart('crowd_cheer', 0.18);
     this.app.minigameOpened('DuelScene');
     const me = this.app.myProfile();
     this.ui.start({ me: { name: me.name, rank: me.rank, p: me.p }, opp: { name: s.name, rank: s.rank, p: this.app.lookOf(s.opp) }, text: s.text, lp: this.lp(s.rp) });
@@ -105,14 +105,15 @@ export class Duels {
 
   opponent(o) { if (this.live) { this.live.oppChars = o.chars; this.ui.setOpponent(o.chars, o.wpm); this.crowdLead(); } }
 
-  /** The crowd: a gasp on a typo, a cheer on taking the lead, "ohhh" halfway while ahead. */
+  /** The crowd: shocked on a typo or on falling behind, a cheer on taking the lead and halfway while ahead. */
   crowdTypo(errors) { const l = this.live; if (l && errors > l.errors) sfx.play('crowd_shocked', { gap: 2500 }); if (l) l.errors = errors; }
   crowdLead() {
     const l = this.live; if (!l) return;
     const ahead = l.chars > l.oppChars ? true : l.chars < l.oppChars ? false : l.ahead;
     if (ahead && l.ahead === false) sfx.play('crowd_yeah', { gap: 4500 });
+    if (ahead === false && l.ahead === true) sfx.play('crowd_shocked', { gap: 4500 });
     l.ahead = ahead;
-    if (!l.half && ahead && l.chars * 2 >= this.ui.text.length) { l.half = true; sfx.play('crowd_ohoh'); }
+    if (!l.half && ahead && l.chars * 2 >= this.ui.text.length) { l.half = true; sfx.play('crowd_yeah'); }
   }
 
   async end(e) {
@@ -121,7 +122,7 @@ export class Duels {
     clearTimeout(this.later);
     if (!this.ui.finished) this.ui.end(won ? 0 : 1);
     sfx.loopStop(1.5);
-    sfx.play(won ? 'crowd_happy_ohh' : e.result === 2 ? 'crowd_ohoh' : 'crowd_shocked', { gap: 0 });
+    sfx.play(won ? 'crowd_yeah' : e.result === 2 ? 'crowd_shocked' : 'crowd_boo', { gap: 0 });
     this.live = null;
     await new Promise(r => setTimeout(r, 1800));
     const me = this.app.myProfile();

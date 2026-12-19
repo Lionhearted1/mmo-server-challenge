@@ -26,11 +26,5 @@ Not covered by this licence:
 
 - Third-party libraries and assets in web/lib/ and web/assets/ keep their own
   licences (Phaser: MIT; Lightweight Charts: Apache-2.0; Kenney and Ninja
-  Adventure packs: CC0; the poach music: Pixabay Content License). See
-  web/assets/CREDITS.md and the licence files next to them.
-- The crowd sound clips in web/assets/sfx/crowd/ belong to their original
-  owners (sources in web/assets/CREDITS.md).
-- The meme images in web/assets/memes_custom/ (and memes.png built from them)
-  are hand-drawn parodies of well-known meme formats; the formats and any
-  likenesses belong to their respective owners. They are used as parody and
-  commentary and will be removed on request.
+  Adventure packs: CC0; the poach music and the crowd sounds: Pixabay Content
+  License). See web/assets/CREDITS.md and the licence files next to them.

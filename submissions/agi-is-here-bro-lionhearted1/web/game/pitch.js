@@ -24,7 +24,7 @@ export class PitchGame extends Minigame {
     this.sim = new PitchSim(this.gs.seed, this.gs.steps, pitchPhysics(this.app.cfg.pitch.physics));
     this.keys = 0; this.tapped = 0; this.burst = 0; this.held = new Set(); this.cpClean = [false, false]; this.peaked = false; this.lineCd = 0; this.countdown = 180; this.started = false; this.heat = 0; this.shown = 0;
     this.lines = this.app.cfg.pitch.lines; this.zone = null;
-    sfx.play('crowd_clap'); sfx.loopStart('crowd_clap');
+    sfx.play('crowd_cheer'); sfx.loopStart('crowd_cheer', 0.18);
     this.buttons = touchButtons(b => { this.touch = b; }, () => { this.burst = TAP_STEPS; });
   }
   teardown() { this.buttons.remove(); sfx.loopStop(); }
@@ -80,11 +80,11 @@ export class PitchGame extends Minigame {
       this.lineCd = good ? 65 : 48;
       if (!good) this.hud?.flash();
     }
-    if (this.sim.larp >= 100 && !this.peaked) { this.peaked = true; this.hud?.explode(); this.hud?.toast(this.lines.banners.larpgod, PAL.red); art.react('cheer', this.lines.memes.larpgod); sfx.play('crowd_happy_ohh', { gap: 3000 }); }
+    if (this.sim.larp >= 100 && !this.peaked) { this.peaked = true; this.hud?.explode(); this.hud?.toast(this.lines.banners.larpgod, PAL.red); art.react('cheer', this.lines.memes.larpgod); sfx.play('crowd_yeah', { gap: 3000 }); }
     if (r.checkpoint) {
       this.cpClean[r.checkpoint.i] = r.checkpoint.clean;
       art.react(r.checkpoint.clean ? 'cheer' : 'gasp', r.checkpoint.clean ? [this.lines.memes.seed, this.lines.memes.series_a][r.checkpoint.i] : this.lines.memes.flat);
-      sfx.play(r.checkpoint.clean ? (r.checkpoint.i ? 'crowd_happy_ohh' : 'crowd_ohoh') : 'crowd_shocked', { gap: 1500 });
+      sfx.play(r.checkpoint.clean ? 'crowd_yeah' : 'crowd_shocked', { gap: 1500 });
       this.hud?.toast(r.checkpoint.clean ? [this.lines.banners.seed, this.lines.banners.series_a][r.checkpoint.i] : this.lines.banners.flat, r.checkpoint.clean ? PAL.gold : PAL.steel);
     }
     if (this.sim.status !== 'playing') this.finish();
@@ -93,8 +93,8 @@ export class PitchGame extends Minigame {
   finish() {
     const s = this.sim.status, art = this.art;
     sfx.loopStop(1.5);
-    if (s === 'won') { art.say(this.lines.win, true); art.react('cheer', this.lines.memes.win); this.hud?.confetti(); sfx.play('crowd_happy_ohh', { gap: 3000 }); }
-    else { art.say(pick(this.lines.fatal), false); art.react('walkout'); sfx.play('crowd_shocked', { gap: 0 }); }
+    if (s === 'won') { art.say(this.lines.win, true); art.react('cheer', this.lines.memes.win); this.hud?.confetti(); sfx.play('crowd_yeah', { gap: 3000 }); }
+    else { art.say(pick(this.lines.fatal), false); art.react('walkout'); sfx.play('crowd_boo', { gap: 0 }); }
     this.end(this.sim.step, s === 'won' ? 1600 : 2600).then(n => this.app.afterGame(n));
   }
 
