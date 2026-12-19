@@ -4,6 +4,7 @@ import { showTutorial, tutorialSeen } from '../render/tutorial.js';
 import { DuelUI } from '../render/duel.js';
 import { REASON } from './net.js';
 import { sfx } from '../render/sfx.js';
+import { duelLp } from './duellp.js';
 
 const closeModals = () => document.querySelectorAll('.ui-back').forEach(b => b.click());
 const usd = k => `$${(k * 1000).toLocaleString()}`;
@@ -15,12 +16,8 @@ export class Duels {
   }
   get active() { return !!this.live; }
 
-  stakes(oppRp) {
-    const d = this.app.cfg.rewards.duel, mine = this.app.co.rp;
-    const gain = Math.min(d.max, Math.max(d.min, d.base + Math.trunc((oppRp - mine) / d.lp_per_point)));
-    const back = Math.min(d.max, Math.max(d.min, d.base + Math.trunc((mine - oppRp) / d.lp_per_point)));
-    return `Win: +${gain} LP   Lose: -${Math.trunc(back * d.loss_pct / 100)} LP`;
-  }
+  /** My LP at stake against an opponent with `oppRp` LP: { win, lose }. */
+  lp(oppRp) { return duelLp(this.app.co.rp || 0, oppRp || 0, this.app.cfg.rewards.duel); }
 
   /** Pick a cash stake ($1K units): 0 up to your cash and the duel's max_stake. Resolves null on cancel. */
   async askStake(title, note = '') {
@@ -41,17 +38,17 @@ export class Duels {
     if (!tutorialSeen('duel')) await showTutorial(this.app.ui, 'duel');
     const stake = await this.askStake(`BET ON YOUR DUEL VS ${opp.name.toUpperCase()}`);
     if (stake === null) return;
-    this.waitingFor = opp.id; this.oppName = opp.name;
+    this.waitingFor = opp.id; this.oppName = opp.name; this.oppRp = opp.rp || 0;
     this.app.net.duelInvite(opp.id, stake);
-    const v = await this.app.ui.versus({ me: this.app.myProfile(), opp, title: 'CHALLENGE SENT', waiting: true, stakes: `You bet ${usd(stake)}.   ${this.stakes(opp.rp)}` });
+    const v = await this.app.ui.versus({ me: this.app.myProfile(), opp, title: 'CHALLENGE SENT', waiting: true, stakes: `You bet ${usd(stake)}.`, lp: this.lp(opp.rp) });
     if (v === 'decline' && !this.live) this.waitingFor = null;
   }
 
   async offer(o) {
     if (this.live || this.app.busy()) return this.app.net.duelAnswer(o.from, false);
-    const opp = this.app.profileFor(o.from, { name: o.name, rank: o.rank, rp: o.rp }); this.oppName = o.name;
+    const opp = this.app.profileFor(o.from, { name: o.name, rank: o.rank, rp: o.rp }); this.oppName = o.name; this.oppRp = o.rp;
     const expire = setTimeout(closeModals, this.app.cfg.duel.invite_ticks * 50);
-    const v = await this.app.ui.versus({ me: this.app.myProfile(), opp, title: `${o.name.toUpperCase()} CHALLENGES YOU`, stakes: `They bet ${usd(o.stake)}.   ${this.stakes(o.rp)}` });
+    const v = await this.app.ui.versus({ me: this.app.myProfile(), opp, title: `${o.name.toUpperCase()} CHALLENGES YOU`, stakes: `They bet ${usd(o.stake)}.`, lp: this.lp(o.rp) });
     if (v !== 'accept' || this.live) { clearTimeout(expire); if (!this.live) this.app.net.duelAnswer(o.from, false); return; }
     const stake = await this.askStake('YOUR BET', `${o.name} bet ${usd(o.stake)}. Win and you take both bets.`);
     clearTimeout(expire);
@@ -62,11 +59,12 @@ export class Duels {
   async terms(t) {
     closeModals();
     this.waitingFor = t.opp;
-    const name = this.oppName || this.app.nameOf(t.opp), pot = t.mine + t.theirs;
+    const name = this.oppName || this.app.nameOf(t.opp), pot = t.mine + t.theirs, lp = this.lp(this.oppRp);
     const expire = setTimeout(closeModals, this.app.cfg.duel.invite_ticks * 50);
     const html = `<div style="text-align:center;font:16px KenneyMini;line-height:22px">
       <div>YOU BET <b style="color:#fdbe53">${usd(t.mine)}</b></div><div>${name.toUpperCase()} BETS <b style="color:#fdbe53">${usd(t.theirs)}</b></div>
-      <div style="margin-top:6px">WINNER TAKES <b style="color:#63c74d">${usd(pot)}</b></div></div>
+      <div style="margin-top:6px">WINNER TAKES <b style="color:#63c74d">${usd(pot)}</b></div>
+      ${lp.win || lp.lose ? `<div style="margin-top:6px">LP: WIN <b style="color:#63c74d">+${lp.win}</b> / LOSE <b style="color:#ff706d">-${lp.lose}</b></div>` : ''}</div>
       <div class="ui-small" style="text-align:center;margin-top:6px">At Demo Day the pot can be multiplied. Nothing is charged until you both confirm.</div>`;
     const v = await this.app.ui.modal({ title: 'CONFIRM THE BETS', html, cancelValue: 'out',
       buttons: [{ label: 'BACK OUT', kind: 'ghost', value: 'out' }, { label: 'CONFIRM', kind: 'gold', value: 'ok' }] });
@@ -92,7 +90,7 @@ export class Duels {
     sfx.play('crowd_clap'); sfx.loopStart('crowd_clap');
     this.app.minigameOpened('DuelScene');
     const me = this.app.myProfile();
-    this.ui.start({ me: { name: me.name, rank: me.rank, p: me.p }, opp: { name: s.name, rank: s.rank, p: this.app.lookOf(s.opp) }, text: s.text });
+    this.ui.start({ me: { name: me.name, rank: me.rank, p: me.p }, opp: { name: s.name, rank: s.rank, p: this.app.lookOf(s.opp) }, text: s.text, lp: this.lp(s.rp) });
     if (this.app.emotes) this.app.emotes.el.style.display = '';          // clickable during the race (its keys stay off: they type)
   }
 

@@ -184,11 +184,13 @@ export class UI {
         ...(p.actions || []).map(a => ({ kind: 'ok', ...a })), ...(p.self ? [] : [{ label: 'CHALLENGE TO A DUEL', kind: 'gold', value: 'duel' }])] });
   }
   /** VS screen before a duel: both compact profile cards facing off. Resolves 'accept' | 'decline'.
-   *  title: e.g. 'CHAD CHALLENGES YOU' (incoming) or 'CHALLENGE SENT' (outgoing); waiting: true hides ACCEPT (waiting for them). */
-  async versus({ me, opp, title = 'TYPING DUEL', waiting = false, stakes = '' }) {
+   *  title: e.g. 'CHAD CHALLENGES YOU' (incoming) or 'CHALLENGE SENT' (outgoing); waiting: true hides ACCEPT (waiting for them).
+   *  lp: { win, lose }, the LP at stake for this player, shown prominently. */
+  async versus({ me, opp, title = 'TYPING DUEL', waiting = false, stakes = '', lp = null }) {
     await Promise.all([this.atlas, this.iconsReady]);
     const html = `<div class="ui-vs"><div class="side me">${this.profileHtml(me, { compact: true })}</div><div class="mid"><span>VS</span></div><div class="side opp">${this.profileHtml(opp, { compact: true })}</div></div>
-      ${stakes ? `<div class="ui-small" style="text-align:center;margin-top:8px">${esc(stakes)}</div>` : ''}`;
+      ${lp && (lp.win || lp.lose) ? `<div style="text-align:center;margin-top:8px;font:16px KenneyMini;color:#c0cbdc">AT STAKE: WIN <b style="color:#63c74d">+${lp.win} LP</b> / LOSE <b style="color:#ff706d">-${lp.lose} LP</b></div>` : ''}
+      ${stakes ? `<div class="ui-small" style="text-align:center;margin-top:4px">${esc(stakes)}</div>` : ''}`;
     return this.modal({ title, html, cancelValue: 'decline', buttons: waiting ? [{ label: 'CANCEL', kind: 'ghost', value: 'decline' }]
       : [{ label: 'DECLINE', kind: 'ghost', value: 'decline' }, { label: 'ACCEPT', kind: 'ok', value: 'accept' }] });
   }

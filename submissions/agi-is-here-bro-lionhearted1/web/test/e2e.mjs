@@ -1,7 +1,8 @@
-// End-to-end: real clients over the bridge's WebSocket against a real server started with DEV_CHEATS=1
+// End-to-end: real clients over the bridge's WebSocket against a real server built with --features cheats and run with DEV_CHEATS=1
 // (for /tp, so two players can meet for a duel).  Run: node web/test/e2e.mjs [ws://127.0.0.1:8090/ws]
 import { readFileSync } from 'node:fs';
 import { oppsNear } from '../game/rules.js';
+import { duelLp } from '../game/duellp.js';
 import { pitchPhysics, poachParams, PitchSim, PoachSim, KEY_PITCH, KEY_LEFT, KEY_RIGHT } from '../game/sims.js';
 
 globalThis.location = { protocol: 'http:', host: (process.argv[2] || 'ws://127.0.0.1:8090/ws').replace(/^ws:\/\//, '').replace(/\/ws$/, '') };
@@ -18,7 +19,7 @@ const check = (ok, what, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  
 class Client {
   constructor(name) {
     this.net = new Net(); this.box = []; this.waiters = []; this.seq = 0;
-    for (const t of ['welcome', 'tickEnd', 'company', 'chat', 'gameStart', 'gameResult', 'gameReject', 'duelOffer', 'duelStart', 'duelOpp', 'duelEnd', 'duelDeclined', 'inspectCard', 'hotspot', 'reject', 'market', 'candles', 'fills', 'trade', 'board', 'energy'])
+    for (const t of ['welcome', 'tickEnd', 'company', 'chat', 'gameStart', 'gameResult', 'gameReject', 'duelOffer', 'duelStart', 'duelOpp', 'duelEnd', 'duelDeclined', 'duelTerms', 'inspectCard', 'hotspot', 'reject', 'market', 'candles', 'fills', 'trade', 'board', 'energy'])
       this.net.addEventListener(t, e => this.got(t, e.detail));
     this.net.connect(name);
   }
@@ -153,10 +154,12 @@ if (!r2.rejected) {
 // duel: meet up, challenge, accept, race
 a.net.chat('/tp 5000 5000'); b.net.chat('/tp 5060 5000');
 await sleep(400);
-a.net.duelInvite(b.me.id);
+a.net.duelInvite(b.me.id, 0);
 const offer = await b.wait('duelOffer');
 check(offer.from === a.me.id && offer.name === 'e2e_alpha', 'the challenge reaches the other player');
-b.net.duelAnswer(offer.from, true);
+b.net.duelAnswer(offer.from, true, 0);
+await Promise.all([a.wait('duelTerms'), b.wait('duelTerms')]);
+a.net.duelConfirm(true); b.net.duelConfirm(true);
 const [sa, sb] = await Promise.all([a.wait('duelStart'), b.wait('duelStart')]);
 check(sa.text === sb.text && sa.text.length > 20 && sa.opp === b.me.id, 'both get the same passage', `${sa.text.length} chars`);
 await sleep(sa.countdown * 50 + 200);
@@ -169,6 +172,9 @@ for (;;) {
 }
 const [ea, eb] = await Promise.all([a.wait('duelEnd'), b.wait('duelEnd')]);
 check(ea.result === 1 && eb.result === 0, 'the faster typist wins', `+${ea.lp} / ${eb.lp} LP, ${ea.wpm} wpm`);
+// each start carries the opponent's LP: what the screens showed must be what was paid
+const [aSaw, bSaw] = [duelLp(sb.rp, sa.rp, cfg.rewards.duel), duelLp(sa.rp, sb.rp, cfg.rewards.duel)];
+check(ea.lp === aSaw.win && eb.lp === -bSaw.lose, 'LP shown before the duel is what it paid', `shown +${aSaw.win} / -${bSaw.lose}, paid ${ea.lp} / ${eb.lp}`);
 const seen = await b.wait('duelOpp', d => d.chars > 0);
 check(seen.chars > 0, 'progress is relayed to the opponent');
 
@@ -176,9 +182,9 @@ a.net.inspect(b.me.id);
 const card = await a.wait('inspectCard').catch(e => { console.log('a got:', a.box.map(x => x.t + ' ' + JSON.stringify(x.d)).slice(-6)); throw e; });
 check(card.name === 'e2e_beta' && card.duelLost === 1, 'inspect shows the other company', `rank ${card.rank}, ${card.rp} LP`);
 
-a.net.duelInvite(b.me.id);
+a.net.duelInvite(b.me.id, 0);
 const offer2 = await b.wait('duelOffer');
-b.net.duelAnswer(offer2.from, false);
+b.net.duelAnswer(offer2.from, false, 0);
 const no = await a.wait('duelDeclined');
 check(no.reason === 5, 'a declined challenge is reported');
 
