@@ -1,0 +1,203 @@
+{
+ "size": [
+  28,
+  28
+ ],
+ "frames": 3,
+ "memes": [
+  {
+   "id": "chad_cat",
+   "row": 0,
+   "moods": [
+    "neutral",
+    "ahead",
+    "cheer"
+   ],
+   "caption": "TRUST ME BRO",
+   "custom": true,
+   "bar": true,
+   "hd": 0
+  },
+  {
+   "id": "cinema",
+   "row": 1,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "ABSOLUTE CINEMA",
+   "custom": true,
+   "bar": true,
+   "hd": 1
+  },
+  {
+   "id": "gigachad",
+   "row": 2,
+   "moods": [
+    "win",
+    "ahead",
+    "cheer"
+   ],
+   "caption": "YES I RAISED",
+   "custom": true,
+   "bar": true,
+   "hd": 2
+  },
+  {
+   "id": "peak",
+   "row": 3,
+   "moods": [
+    "win",
+    "cheer"
+   ],
+   "caption": "PEAK",
+   "custom": true,
+   "bar": true,
+   "hd": 3
+  },
+  {
+   "id": "larp_meter",
+   "row": 4,
+   "moods": [
+    "win",
+    "ahead"
+   ],
+   "caption": "LARPGOD",
+   "custom": true,
+   "bar": true,
+   "hd": 4
+  },
+  {
+   "id": "wallet",
+   "row": 5,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "TAKE MY MONEY",
+   "custom": true,
+   "bar": true,
+   "hd": 5
+  },
+  {
+   "id": "shocked",
+   "row": 6,
+   "moods": [
+    "gasp"
+   ],
+   "caption": "NO WAY",
+   "custom": true,
+   "bar": true,
+   "hd": 6
+  },
+  {
+   "id": "smile_cry",
+   "row": 7,
+   "moods": [
+    "lose",
+    "behind"
+   ],
+   "caption": "MY RUNWAY",
+   "custom": true,
+   "bar": true,
+   "hd": 7
+  },
+  {
+   "id": "cant_prove",
+   "row": 8,
+   "moods": [
+    "gasp",
+    "neutral",
+    "behind"
+   ],
+   "caption": "CAN'T PROVE IT",
+   "custom": true,
+   "bar": true,
+   "hd": 8
+  },
+  {
+   "id": "ragebait",
+   "row": 9,
+   "moods": [
+    "gasp",
+    "lose"
+   ],
+   "caption": "RAGEBAIT",
+   "custom": true,
+   "bar": true,
+   "hd": 9
+  },
+  {
+   "id": "brain_yell",
+   "row": 10,
+   "moods": [
+    "neutral",
+    "ahead"
+   ],
+   "caption": "HEAR ME OUT",
+   "custom": true,
+   "bar": false,
+   "hd": 10
+  },
+  {
+   "id": "mask_smile",
+   "row": 11,
+   "moods": [
+    "behind",
+    "lose"
+   ],
+   "caption": "I AM FINE",
+   "custom": true,
+   "bar": false,
+   "hd": 11
+  },
+  {
+   "id": "hid_30_years",
+   "row": 12,
+   "moods": [
+    "neutral",
+    "behind"
+   ],
+   "caption": "STILL IN STEALTH",
+   "custom": true,
+   "bar": false,
+   "hd": 12
+  },
+  {
+   "id": "iq_high",
+   "row": 13,
+   "moods": [
+    "cheer",
+    "win"
+   ],
+   "caption": "AN IQ TOO HIGH?",
+   "custom": true,
+   "bar": false,
+   "hd": 13
+  },
+  {
+   "id": "larp",
+   "row": 14,
+   "moods": [
+    "gasp",
+    "lose"
+   ],
+   "caption": "LARP METER SNAPPED",
+   "custom": true,
+   "bar": false,
+   "hd": 14
+  },
+  {
+   "id": "truth",
+   "row": 15,
+   "moods": [
+    "lose",
+    "gasp"
+   ],
+   "caption": "WHY IS HE TELLING TRUTH",
+   "custom": true,
+   "bar": false,
+   "hd": 15
+  }
+ ]
+}
