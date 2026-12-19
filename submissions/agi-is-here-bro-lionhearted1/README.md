@@ -7,7 +7,6 @@ Built on the challenge's core protocol, forking the Tidepool reference server (R
 ## How to play
 
 - **Move:** WASD or the arrow keys. **Chat:** Enter. **HypePad** (your phone: leaderboard, `$SCAM` charts, shop, staff): Tab.
-- **Cold email (core USE):** send a cold email for a random reply, once a second. The bots play this too.
 - **Demo Day (core hotspot):** the VC stage moves around the city every minute. Pitch there for a random multiplier on your cash.
 - **Pitch:** tap Space to keep talking, steer the needle with A/D to keep it in the green, and fill the LARP Meter for stars, cash and LARP points (LP).
 - **Poach:** raid a rival office and bonk workers onto your payroll with the cubicle keys (Q W E / A S D / Z X C). Don't bonk HR: that's a lawsuit.
