@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>City sandbox</title>
+<style>
+  @font-face{font-family:KenneyPixel;src:url(assets/fonts/KenneyPixel.ttf)} @font-face{font-family:KenneyMini;src:url(assets/fonts/KenneyMini.ttf)}
+  html,body{margin:0;height:100%;background:#1d2b3a;overflow:hidden;font:16px KenneyPixel,monospace;color:#fbf5e6}
+  #game{position:fixed;inset:0;touch-action:none}
+  #hud{position:fixed;left:8px;bottom:8px;font-size:16px;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:4px;white-space:pre;pointer-events:none}
+  #err{position:fixed;left:8px;bottom:8px;right:8px;color:#ff8080;white-space:pre-wrap}
+  #mini{position:fixed;right:10px;top:10px;width:240px;height:240px;z-index:19;image-rendering:pixelated;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer}
+  #mini.full{left:0;top:0;right:0;bottom:0;width:100vw;height:100vh;border-radius:0;cursor:crosshair;z-index:40}
+  .rp{position:fixed;left:8px;bottom:64px;z-index:21;display:flex;gap:6px;align-items:center;background:rgba(38,43,68,.92);border:2px solid #3f2631;padding:5px 7px;font:16px KenneyPixel,monospace;color:#fdbe53}
+  .rp select,.rp button{font:16px KenneyPixel,monospace;background:#1d2b3a;color:#fbf5e6;border:1px solid #52607c;padding:1px 4px} .rp button{background:#e38628;color:#fff;cursor:pointer}
+  #fade{position:fixed;inset:0;background:#1d2b3a;opacity:0;pointer-events:none;transition:opacity .25s}
+</style></head><body>
+<div id="game"></div><div id="rides" class="rp"><b>RIDES</b>
+  <select id="rpMode"><option value="fly">Flight (anywhere)</option><option value="drive">Car (main road pickup)</option></select>
+  <select id="rpType"></select><button id="rpGo">Call ride to Demo Day</button><button id="rpRoad">Go to main road</button></div><div id="hud">loading…</div><div id="err"></div><canvas id="mini" width="240" height="240" title="M: full map"></canvas><div id="fade"></div>
+<script src="lib/phaser.min.js"></script>
+<script type="module">
+import { CityScene } from './render/CityScene.js';
+import { PitchScene } from './render/PitchScene.js';
+import { PoachScene } from './render/PoachScene.js';
+import { Minimap } from './render/minimap.js';
+import { Hud } from './render/hud.js';
+import { Chat } from './render/chat.js';
+import { UI } from './render/ui.js';
+import { DuelUI, duelText } from './render/duel.js';
+import { Screens } from './render/screens.js';
+import { showTutorial, helpButton } from './render/tutorial.js';
+import { EmoteBar } from './render/emotes.js';
+import { EMOTE_MEMES } from './render/memes.js';
+import { DEFAULT_RANKS, rankInfo } from './render/ranks.js';
+import { lookFromName } from './render/looks.js';
+import { VENUES } from './render/cityplan.js';
+import { rideState, roadPath, onMainRoad, vehicleFor, nearestRoad, dropPoint, VEHICLES, tierOf } from './render/rides.js';
+import { installRideApp } from './render/rideapp.js';
+let rides = [];                                             // flights and car rides in progress (render/rides.js)
+const AURA_NAME = ['', '', ' (cyan aura)', ' (GOLD aura)'];
+function fillRideTypes() {                                  // the RIDES panel: every vehicle of the chosen mode, or "my rank's"
+  const mode = document.getElementById('rpMode').value, list = [...new Set((mode === 'fly' ? VEHICLES.planes : VEHICLES.cars).flat())];
+  document.getElementById('rpType').innerHTML = `<option value="">my rank's ride</option>` + list.map(t => `<option value="${t}">${t.replace('_', ' ')}${AURA_NAME[tierOf(t)]}</option>`).join('');
+}
+const ridePick = mode => document.getElementById('rpMode').value === mode ? document.getElementById('rpType').value || undefined : undefined;
+function startRide(mode, type, dest) {                      // B: fly from anywhere, V: a car (pickup on a main road only); to Demo Day, or `dest` (the map's drop-off)
+  if (!city()?.plan || onTitle || rides.some(r => r.id === me.id)) return;
+  const to = dest || { x: hotspot.x + 60, y: hotspot.y + 80 }, rank = Q.get('rank') ? +Q.get('rank') : me.flags & 7;
+  if (mode === 'drive' && !onMainRoad(city().plan, me.x, me.y)) return chat.push({ kind: 'system', text: 'Cars only pick you up on a main road (the big avenues). Use "Go to main road" in the RIDES panel.' });
+  rides.push({ id: me.id, mode, type: type || Q.get('vehicle') || vehicleFor(mode, rank, me.look), rank, from: { x: me.x, y: me.y }, path: mode === 'fly' ? [to] : roadPath(city().plan, me, to),
+    startAt: Date.now() / 1000 - (+Q.get('ridet') || 0) });   // ?ridet=s starts it s seconds in
+}
+if (new URLSearchParams(location.search).has('sfx')) {           // ?sfx: sound board, every UI sound with where the game plays it (render/sfx.js)
+  const { installUiSounds, sfx } = await import('./render/sfx.js'); installUiSounds({ volume: 80 });
+  const G = [['EVERYDAY', [['select', 'OK, confirm'], ['back', 'Close, cancel, Esc'], ['cursor', 'Pick in a list, +/-'], ['tab', 'Switch tabs'], ['menu', 'A window opens'],
+      ['toggle_on', 'Setting on'], ['toggle_off', 'Setting off'], ['page', 'Next page'], ['interact', 'E at a prompt'], ['start', 'PLAY on the title']]],
+    ['HYPEPAD', [['pad_open', 'Open HypePad'], ['pad_close', 'Close HypePad'], ['buy', 'Buy, buy shares, turf'], ['sell', 'Sell shares'], ['collect', 'Collect earnings'], ['equip', 'Arm or show an item']]],
+    ['RIDES AND MAPS', [['map_open', 'Big map opens'], ['map_close', 'Big map closes'], ['pin', 'Drop a pin'], ['book', 'Book a Surge ride']]],
+    ['HQ', [['pickup', 'Pick up furniture'], ['place', 'Set it down'], ['bump', "Doesn't fit there"], ['store', 'Back to storage'], ['poke', 'Tap a teammate']]],
+    ['CHAT AND ALERTS', [['send', 'Send a message'], ['emote', 'Send an emote'], ['notify', 'Good news'], ['error', 'Not now'], ['fanfare', 'Promoted!']]],
+    ['RESULTS', [['win', 'Won a pitch, poach or duel'], ['lose', 'Lost a pitch, poach or duel']]]];
+  const st = document.createElement('style'); st.textContent = `body{overflow:auto!important}.sfb{max-width:760px;margin:16px auto;padding:0 12px;font:16px KenneyPixel,monospace;color:#fbf5e6}
+    .sfb h1{font:32px KenneyMini;color:#fdbe53;text-shadow:2px 2px 0 #3f2631;margin:8px 0}.sfb h2{font:16px KenneyMini;color:#8b9bb4;margin:14px 0 6px}
+    .sfb .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}.sfb button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;
+    background:#262b44;border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #52607c,0 3px 0 #3f2631;color:#fff;font:16px KenneyMini;cursor:pointer;text-align:left}
+    .sfb button:active,.sfb button.on{transform:translateY(2px);box-shadow:inset 0 0 0 2px #fdbe53}.sfb button span{font:16px KenneyPixel;color:#c0cbdc}.sfb .n{color:#c0cbdc}`;
+  document.head.appendChild(st); for (const id of ['game', 'mini', 'rides', 'hud', 'fade']) { const x = document.getElementById(id); if (x) x.style.display = 'none'; }
+  const el = document.createElement('div'); el.className = 'sfb';
+  el.innerHTML = `<h1>UI SOUNDS</h1><div class="n">Tap any sound to hear it. Pitch, poach and duel stay silent.</div>` + G.map(([h, xs]) => `<h2>${h}</h2><div class="g">${xs.map(([k, t]) => `<button data-snd="${k}">${k.replace('_', ' ').toUpperCase()}<span>${t}</span></button>`).join('')}</div>`).join('');
+  document.body.appendChild(el);
+  // the first tap also wakes the audio, so a sound retries briefly until the sprite is decoded
+  el.addEventListener('click', e => { const b = e.target.closest('[data-snd]'); if (!b) return; let n = 0; const go = () => sfx.play(b.dataset.snd, { gap: 0 }) || (++n < 15 && setTimeout(go, 60)); go(); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 150); });
+  await new Promise(() => {});
+}
+if (new URLSearchParams(location.search).has('hq')) {            // ?hq=basement|cafe|loft|penthouse|lair (&mode=edit|visit, &emp=N): HQ rooms (render/HQScene.js)
+  const { HQScene } = await import('./render/HQScene.js'), { lookFromName } = await import('./render/looks.js'), P = new URLSearchParams(location.search);
+  const hud = document.getElementById('hud'); document.getElementById('mini').style.display = document.getElementById('rides').style.display = 'none';
+  const types = ['intern', 'dev', 'prompt', 'dev', 'intern', 'hr'], staff = n => [...Array(n)].map((_, i) => ({ type: types[i % types.length], look: lookFromName('staff' + i) }));
+  const desks = { basement: 3, cafe: 8, loft: 20, cowork: 20, penthouse: 60, lair: 200, volcano: 200 }, room = P.get('hq') || 'basement';
+  let emp = P.has('emp') ? +P.get('emp') : desks[room] ?? 3;
+  const game = new Phaser.Game({ type: Phaser.AUTO, parent: 'game', pixelArt: true, roundPixels: true, scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight },
+    scene: [] });
+  game.scene.add('HQScene', HQScene, true, { room, employees: staff(emp), mode: P.get('mode') || 'view', owner: 'Ada' });
+  const bar = document.createElement('div'); bar.className = 'rp'; bar.style.cssText += ';top:8px;bottom:auto;flex-wrap:wrap;max-width:calc(100vw - 32px)';
+  bar.innerHTML = `<b>HQ</b><select id="hqRoom">${['basement', 'cafe', 'loft', 'penthouse', 'lair'].map(r => `<option${r === room ? ' selected' : ''}>${r}</option>`).join('')}</select>
+    ${['view', 'edit', 'visit'].map(m => `<button data-m="${m}">${m.toUpperCase()}</button>`).join('')}<button id="hqLess">-</button><span id="hqN"></span><button id="hqMore">+</button><span id="hqItems" style="display:flex;gap:4px;flex-wrap:wrap"></span>`;
+  document.body.appendChild(bar);
+  const sc = window.hqScene = () => game.scene.getScene('HQScene'), log = s => { hud.textContent = s; };
+  const items = () => { const c = sc().cache.json.get('hq_catalog'), r = sc().roomId; document.getElementById('hqItems').innerHTML = sc().mode !== 'edit' ? '' :
+    Object.entries(c.items).filter(([, it]) => !it.rooms || it.rooms.includes(c.rooms[r].theme)).map(([id, it]) => `<button data-i="${id}" title="${it.tags.join(' ')}">${it.name}</button>`).join(''); };
+  const sync = () => { document.getElementById('hqN').textContent = emp + ' staff'; items(); };
+  const ready = () => new Promise(ok => { const w = () => sc()?.cat ? ok() : setTimeout(w, 50); w(); });
+  await ready(); sync(); (await import('./render/sfx.js')).installUiSounds();   // HQ edit sounds (pick up, set down, store)
+  sc().events.on('place', e => log('place ' + JSON.stringify(e))); sc().events.on('move', e => log('move ' + JSON.stringify(e))); sc().events.on('store', e => log('store ' + JSON.stringify(e)));
+  log('HQ ' + room + ': drag to scroll. EDIT: tap an item to pick it up, tap to drop, Del to store; pick new items in the bar');
+  bar.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.m) { sc().setMode(b.dataset.m, { owner: 'Ada' }); sync(); }
+    else if (b.dataset.i) sc().beginPlace(b.dataset.i);
+    else if (b.id === 'hqLess' || b.id === 'hqMore') { emp = Math.max(0, emp + (b.id === 'hqMore' ? 1 : -1) * (emp >= 20 ? 10 : 1)); sc().setEmployees(staff(emp)); sync(); } };
+  document.getElementById('hqRoom').onchange = e => { sc().setRoom(e.target.value); emp = desks[e.target.value]; sc().setEmployees(staff(emp)); sync(); };
+  await new Promise(() => {});
+}
+if (new URLSearchParams(location.search).has('lineup')) {        // ?lineup: character bases review (render/lineup.js)
+  const { LineupScene } = await import('./render/lineup.js');
+  document.getElementById('hud').textContent = 'character lineup: click to reshuffle skins and hair (&rank=0..4, &n=walkers)';
+  document.getElementById('mini').style.display = 'none';
+  new Phaser.Game({ type: Phaser.AUTO, parent: 'game', pixelArt: true, roundPixels: true, scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight }, scene: [LineupScene] });
+  await new Promise(() => {});                                    // the city sandbox below never starts
+}
+const WORLD = 10000, SPEED = 100, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+addEventListener('error', e => document.getElementById('err').textContent = e.message); addEventListener('unhandledrejection', e => document.getElementById('err').textContent = String(e.reason));
+
+// state first (the old version read `hotspot` before it was declared)
+const me = { id: 1000, x: 5000, y: 5000, flags: 0, name: 'You', dir: 'down' };
+let hotspot = { x: 5000, y: 5000 }, nextJump = 60, grade = true, grid = false, zoom = 1, minigame = null;
+const rnd = () => Math.random() - 0.5;
+const jump = () => { const o = VENUES.filter(v => v.x !== hotspot.x || v.y !== hotspot.y), v = o[Math.floor(Math.random() * o.length)]; return { x: v.x, y: v.y }; };   // Demo Day moves between the venue plazas
+hotspot = jump(); me.x = hotspot.x + 150; me.y = hotspot.y + 150;       // start near the action
+const Q = new URLSearchParams(location.search), xy = k => Q.get(k) && Q.get(k).split(',').map(Number);
+if (xy('hot')) { [hotspot.x, hotspot.y] = xy('hot'); me.x = hotspot.x + 150; me.y = hotspot.y + 150; }   // ?hot=x,y  put Demo Day here
+if (xy('at')) [me.x, me.y] = xy('at');
+if (Q.get('rank')) me.flags = +Q.get('rank');                                                       // ?rank=0..4  your rank                                                                  // ?at=x,y   start here
+const fake = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, x: hotspot.x + rnd() * 400, y: hotspot.y + rnd() * 400, tx: 0, ty: 0, wait: Math.random() * 3, flags: (i % 5) | ((i % 7 === 0 ? 1 + (i % 3) : 0) << 3) | ((i % 11 === 3 ? 1 + (i % 5) : 0) << 5), name: ['Chad', 'Priya', 'Kai', 'Mo', 'Lena', 'Raj', 'Zoe', 'Ade', 'Sam', 'Yuki'][i % 10] + (i >= 10 ? i : '') }));   // some bots pitching/poaching/trading or emoting
+fake.forEach(f => f.look = lookFromName(f.name));                       // looks come from names, as in the game
+const opps = Array.from({ length: 12 }, (_, i) => ({ x: hotspot.x + rnd() * 400, y: hotspot.y + rnd() * 400, kind: ['vc', 'raid', 'talent'][i % 3], taken: i % 5 === 0 }));
+const retarget = f => { f.tx = hotspot.x + rnd() * 400; f.ty = hotspot.y + rnd() * 400; f.wait = 1 + Math.random() * 4; };
+
+const game = new Phaser.Game({ type: Phaser.AUTO, parent: 'game', backgroundColor: '#1d2b3a', pixelArt: true, roundPixels: true,
+  scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight }, scene: [CityScene] });
+window.sandboxGame = game;   // for poking at it from the console
+function profileOf(id) {               // the real client sends INSPECT(id) and gets INSPECT_CARD
+  const f = fake.find(x => String(x.id) === String(id)), b = BOARD.find(x => x.name === id || String(x.id) === String(id));
+  if (!f && !b) return null; const r = f ? f.flags & 7 : b.rank, name = f ? f.name : b.name, look = f ? f.look : b.p;
+  return { id, name, p: look, rank: r, rp: b ? b.rp : [40, 220, 900, 3100, 9400][r], ranks: RANKS, pos: b ? BOARD.indexOf(b) + 1 : 12 + (f.id | 0), earned: b ? b.cash : [3e3, 4e4, 3e5, 2e6, 9e6][r],
+    employees: [2, 6, 18, 50, 160][r], turf: TURFS[r], decorations: r >= 3 ? ['neon_agi', 'gpu_gold'] : [], record: { pitch: [r * 4 + 1, 2], raids: [r * 3, 1 + r], duels: [r, 1], bestWpm: 40 + r * 9 } };
+}
+async function inspect(id) {
+  if (String(id) === 'You' || String(id) === String(me.id) || id === me.name) return ui.profile({ ...myProfile, self: true });
+  const opp = profileOf(id); if (!opp) return;
+  if (await ui.profile(opp) !== 'duel') return;
+  if (await ui.versus({ me: myProfile, opp, title: `DUEL: YOU VS ${opp.name.toUpperCase()}`, stakes: 'Winner +25 LP, loser -10 LP' }) === 'accept') startDuel(opp);
+}
+window.inspectDemo = inspect;
+game.scene.add('PitchScene', PitchScene); game.scene.add('PoachScene', PoachScene);
+const city = () => game.scene.getScene('CityScene');
+
+// ---- HUD + HypePad with sample data and a local simulation (the real client does this through the server) ----
+const ui = new UI({ base: 'assets/' }); const hud = new Hud({ base: 'assets/', ui }); const screens = new Screens({ ui }); window.sandboxScreens = screens; window.sandboxHud = hud; window.sandboxUI = ui; window.sandboxCity = () => city();
+// Surge, the HypePad's ride app (render/rideapp.js): book a car or a flight to a venue or a spot picked on the map. Sample prices.
+const surge = installRideApp(hud, { plan: () => city()?.plan, me: () => me, rank: () => Q.get('rank') ? +Q.get('rank') : me.flags & 7, ride: () => rides.find(r => r.id === me.id) || null,
+  places: () => [{ name: 'Demo Day', x: hotspot.x, y: hotspot.y, tag: 'LIVE' }, ...VENUES.filter(v => v.x !== hotspot.x || v.y !== hotspot.y).map(v => ({ name: v.name, x: v.x, y: v.y }))],
+  vehicles: () => [['scooter', 'drive', 'Surge Scoot', 15], ['hatch_teal', 'drive', 'Surge Pool', 25], ['taxi', 'drive', 'SurgeX', 40], ['robotaxi', 'drive', 'Surge Auto', 55],
+    ['sports_red', 'drive', 'Surge Sport', 120], ['limo', 'drive', 'Surge Black', 250], ['supercar_gold', 'drive', 'Surge Gold', 600],
+    ['drone', 'fly', 'Surge Drone', 150], ['heli', 'fly', 'Surge Heli', 400], ['jet', 'fly', 'Surge Jet', 900], ['jet_gold', 'fly', 'Surge Gold Jet', 2500]]
+    .map(([type, mode, name, fare]) => ({ type, mode, name, fare })),   // sample fleet: the game fills it from ceo.json
+  quote: (mode, to) => { const d = Math.hypot(to.x - me.x, to.y - me.y), s = 1 + Math.round(Math.max(0, Math.sin(Date.now() / 20000)) * 6) / 10; return { fare: (mode === 'fly' ? 120 : 30) + d / (mode === 'fly' ? 20 : 40) * s, surge: s }; } });
+surge.on('book', ({ mode, type, to }) => { hud.close(); startRide(mode, type || ridePick(mode), { x: to.x, y: to.y }); });
+surge.on('map', () => { hud.close(); if (!full) toggleMap(); });
+window.sandboxSurge = surge;
+const SHOP = [
+  { id: 'hype_thread', name: 'Hype Thread', desc: 'A 47-part thread. Next pitch: green zone +20%.', price: 400, min_rank: 0 },
+  { id: 'energy_pallet', name: 'Energy Drink Pallet', desc: 'Taurine-powered raids. Next raid lasts longer.', price: 600, min_rank: 0 },
+  { id: 'pr_agency', name: 'PR Agency Retainer', desc: "They call it 'earned media'. Next pitch pays +50%.", price: 1500, min_rank: 1 },
+  { id: 'nda_pack', name: 'NDA Pack', desc: 'Nobody saw anything. Next HR trap is free.', price: 900, min_rank: 1 },
+  { id: 'beanbags', name: 'Ergonomic Beanbags', desc: 'Productivity is a vibe. Income +10%.', price: 3000, min_rank: 1, max_owned: 1 },
+  { id: 'hot_desking', name: 'Hot-Desking Policy', desc: 'Desks are a mindset. +5 desks.', price: 8000, min_rank: 2, max_owned: 1 },
+  { id: 'gpu_rack', name: 'GPU Rack', desc: 'Heats the office, funds the power company. Income +25%.', price: 25000, min_rank: 2, max_owned: 3 },
+  { id: 'neon_agi', name: 'Neon AGI Sign', desc: 'AGI is here. On this sign.', price: 50000, min_rank: 3, max_owned: 1 },
+  { id: 'gpu_gold', name: 'Golden GPU', desc: 'Does nothing. Looks incredible.', price: 250000, min_rank: 3, max_owned: 1 },
+].map(i => ({ ...i, owned: { hype_thread: 2, energy_pallet: 1, beanbags: 1, neon_agi: 1, gpu_gold: 1 }[i.id] || 0 }));
+const KIND = { hype_thread: 'consumable', energy_pallet: 'consumable', pr_agency: 'consumable', nda_pack: 'consumable', beanbags: 'upgrade', hot_desking: 'upgrade', gpu_rack: 'upgrade', neon_agi: 'cosmetic', gpu_gold: 'cosmetic' };
+const EFFECT = { hype_thread: 'Next pitch: green zone +20%', energy_pallet: 'Next raid: +3 steps', pr_agency: 'Next pitch pays +50%', nda_pack: 'Next HR trap is free', beanbags: 'Income +10%', hot_desking: '+5 desks', gpu_rack: 'Income +25% each' };
+const invState = { armed: new Set(), shown: new Set(['neon_agi']) }; let myProfile = null;
+const RANKS = DEFAULT_RANKS;   // configurable: title, min_rp, stars per rank
+const unlocksFor = r => r > 4 ? [] : [...TURFS.filter(t => t.rank === r).map(t => ({ icon: 'desks', text: `${t.name} (${t.desks} desks)` })), ...SHOP.filter(i => i.min_rank === r).map(i => ({ icon: i.id, text: i.name }))];
+const TURFS = [{ id: 'basement', name: "Mom's Basement", rank: 0, price: 0, desks: 3 }, { id: 'cafe', name: 'Corner Cafe Table', rank: 1, price: 2000, desks: 8 },
+  { id: 'cowork', name: 'CoWork Loft', rank: 2, price: 15000, desks: 20 }, { id: 'penthouse', name: 'Glass Penthouse', rank: 3, price: 120000, desks: 60 }, { id: 'volcano', name: 'Volcano Lair', rank: 4, price: 900000, desks: 200 }];
+const walk = (p, n) => { const h = []; for (let i = 0; i < n; i++) { p *= 1 + (Math.random() - 0.48) * 0.06; h.push(Math.max(1, p)); } return h; };
+const TICKERS = [['GPUX', 'GPU Hardware Corp', 't_gpux', 120], ['HYPE', 'Hype Holdings', 't_hype', 42], ['WRAP', 'API Wrapper Inc', 't_wrap', 9]]
+  .map(([sym, name, icon, p]) => { const history = walk(p, 120); return { sym, name, icon, history, price: history[history.length - 1], change: history[history.length - 1] / history[0] - 1 }; });
+const co = { turf: 'basement', employees: [{ id: 'junior', name: 'Junior Prompt Engineer', count: 2, income_per_min: 30 }, { id: 'senior', name: '10x Cracked Dev', count: 1, income_per_min: 150 }], accrued: 120 };
+let cash = 5000, rp = 40; const holdings = {}; let boardBy = 'rp';
+const BOARD = ['Chad', 'Priya', 'Kai', 'Mo', 'Lena', 'Raj', 'Zoe', 'Ade', 'Sam', 'Yuki', 'Ivy', 'Omar', 'Nina', 'Theo', 'Ana', 'Leo', 'Max', 'Sol', 'Uma', 'Jin', 'Eve', 'Bo', 'Cy', 'Dee', 'Fin', 'Gus', 'Hal', 'Ida', 'Jo', 'Kit']
+  .map((n, i) => ({ name: n + ['Labs', 'AI', '.io', 'Corp', 'GPT'][i % 5], rank: Math.max(0, 4 - Math.floor(i / 6)), rp: Math.round(9000 / (1 + i * 0.35)), cash: Math.round(2e6 / (1 + i * 0.5 + (i % 3))), p: lookFromName(n + ['Labs', 'AI', '.io', 'Corp', 'GPT'][i % 5]) }));
+hud.addEventListener('board', e => { boardBy = e.detail.by; syncHud(); });
+hud.addEventListener('inspect', e => inspect(e.detail.id));
+hud.addEventListener('profile', () => inspect(me.id));   // the HUD card opens your own profile
+hud.addEventListener('use', e => { const a = invState.armed; a.has(e.detail.id) ? a.delete(e.detail.id) : a.add(e.detail.id); syncHud(); });
+hud.addEventListener('display', e => { const sh = invState.shown; e.detail.on ? sh.add(e.detail.id) : sh.delete(e.detail.id); syncHud(); ui.toast(e.detail.on ? 'Now on display at your HQ' : 'Back in storage', 'good'); });
+function syncHud() {
+  const t = TURFS.find(x => x.id === co.turf), used = co.employees.reduce((a, e) => a + e.count, 0), inc = co.employees.reduce((a, e) => a + e.count * e.income_per_min, 0);
+  const all = [...BOARD, { name: 'You', rank: me.flags & 7, rp, cash: cash + 12000, p: 0 }].sort((a, b) => b[boardBy] - a[boardBy]);
+  const mine = all.findIndex(x => x.name === 'You');
+  me.flags = (me.flags & ~7) | rankInfo(rp, RANKS).rank;   // rank (crest) follows rank points
+  hud.set({ wallet: { name: me.name || 'You', cash, rp, ranks: RANKS }, shop: SHOP, market: { tickers: TICKERS, holdings }, company: { ...co, turfs: TURFS, desks: t.desks, desks_used: used, income_per_min: inc },
+    board: { by: boardBy, top: all.slice(0, 10), me: { ...all[mine], pos: mine + 1 } },
+    profile: myProfile = { name: me.name || 'You', p: me.look | 0, rank: me.flags & 7, rp, ranks: RANKS, pos: mine + 1, since: 'today', earned: cash + 12000, cash, employees: used, income: inc,
+      turf: TURFS.find(x => x.id === co.turf), decorations: [...invState.shown], record: { pitch: [3, 1], raids: [2, 2], duels: [1, 0], bestWpm: 64 },
+      unlocks: unlocksFor((me.flags & 7) + 1) },
+    inventory: { slots: 4, items: SHOP.map(i => ({ id: i.id, name: i.name, desc: i.desc, kind: KIND[i.id], count: i.owned, effect: EFFECT[i.id], armed: invState.armed.has(i.id), displayed: invState.shown.has(i.id) })) } });
+}
+hud.addEventListener('buy', e => { const it = SHOP.find(i => i.id === e.detail.id); if (cash >= it.price) { cash -= it.price; it.owned++; syncHud(); ui.toast(`Bought ${it.name}`, 'good'); } });
+hud.addEventListener('trade', e => { const { sym, side, qty, price } = e.detail; if (side === 'buy' && cash >= price * qty) { cash -= price * qty; holdings[sym] = (holdings[sym] || 0) + qty; } if (side === 'sell' && (holdings[sym] || 0) >= qty) { cash += price * qty; holdings[sym] -= qty; } syncHud(); });
+hud.addEventListener('collect', () => { ui.toast(`Collected $${Math.round(co.accrued)}`, 'gold'); cash += co.accrued; co.accrued = 0; syncHud(); });
+hud.addEventListener('turf', e => { const t = TURFS.find(x => x.id === e.detail.id); if (cash >= t.price) { cash -= t.price; co.turf = t.id; syncHud(); ui.toast(`Welcome to ${t.name}!`, 'gold'); } });
+hud.addEventListener('fire', e => { const x = co.employees.find(y => y.id === e.detail.id); if (x.count) x.count--; syncHud(); ui.toast(`A ${x.name} has left the building`, 'bad'); });
+// ---- typing duel (K) and the HQ-full hiring decision (J), both local demos ----
+const duel = new DuelUI({ game }); window.sandboxDuel = duel; duel.addEventListener('help', () => showTutorial(ui, 'duel', { force: true }));
+const cityHelp = helpButton(ui, 'city', { style: 'position:fixed;left:12px;top:84px;z-index:25' });
+const emotes = new EmoteBar({ base: 'assets/', blocked: () => chat.isTyping || hud.isTyping || duel.isTyping || !!minigame || onTitle });
+emotes.el.style.bottom = '92px'; emotes.addEventListener('emote', e => city()?.emote(me.id, e.detail.meme)); let botT = null, duelOpp = null;
+function startDuel(opp = { name: 'Chad', rank: 3, p: lookFromName('Chad') }) {
+  if (minigame) return; minigame = 'DuelScene'; game.scene.pause('CityScene'); city().scene.setVisible(false); cityHelp.style.display = emotes.el.style.display = 'none';
+  const seed = Math.floor(Math.random() * 1e9), txt = duelText(seed, 18); let bot = 0;
+  duelOpp = opp; duel.start({ me: { name: me.name || 'You', rank: me.flags & 7, p: me.look | 0 }, opp: { name: opp.name, rank: opp.rank, p: opp.p }, text: txt });
+  setTimeout(() => { botT = setInterval(() => { bot = Math.min(txt.length, bot + 0.35 + Math.random() * 0.25); duel.setOpponent(Math.floor(bot), Math.round(45 + Math.random() * 10)); }, 100); }, 3600);
+}
+duel.addEventListener('finish', e => { clearInterval(botT); const won = e.detail.winner === 0; if (won) rp += 25;
+  setTimeout(async () => {
+    const o = duelOpp || { name: 'Chad', p: 1, rank: 3 }; const next = await ui.result({ outcome: won ? 'win' : 'lose', subtitle: `Typing duel vs ${o.name}`,
+      players: [{ name: me.name || 'You', p: me.look | 0, rank: me.flags & 7, winner: won }, { name: o.name, p: o.p, rank: o.rank, winner: !won }],
+      stats: [{ label: 'WPM', value: e.detail.wpm }, { label: 'ACCURACY', value: e.detail.acc + '%' }, { label: 'TIME', value: (e.detail.ms / 1000).toFixed(1) + 's' }],
+      rewards: [won ? { icon: 'rp', text: '+25 LP', good: true } : { icon: 'rp', text: '-10 LP', good: false }],
+      buttons: [{ label: 'BACK TO CITY', kind: 'ghost', value: 'back' }, { label: 'REMATCH', kind: 'ok', value: 'rematch' }] });
+    duel.close(); minigame = null; game.scene.resume('CityScene'); city().scene.setVisible(true); syncHud(); if (next === 'rematch') startDuel(o); }, 2500); });
+window.resultDemo = kind => ui.result(kind === 'pitch'
+  ? { outcome: 'win', title: 'SERIES B FUNDED', subtitle: 'Keynote at Demo Day (double rewards!)', stars: 2, stats: [{ label: 'VALUATION', value: '$4.2B' }, { label: 'CREDIBILITY', value: '71%' }],
+      rewards: [{ icon: 'cash', text: '+$3,200', good: true }, { icon: 'rp', text: '+40 LP', good: true }] }
+  : { outcome: kind, subtitle: 'Typing duel vs Chad', players: [{ name: 'You', p: 0, rank: 2, winner: kind === 'win' }, { name: 'Chad', p: 1, rank: 3, winner: kind === 'lose' }],
+      stats: [{ label: 'WPM', value: 72 }, { label: 'ACCURACY', value: '96%' }, { label: 'TIME', value: '19.4s' }], rewards: [kind === 'win' ? { icon: 'rp', text: '+25 LP', good: true } : { icon: 'rp', text: '-10 LP', good: false }],
+      buttons: [{ label: 'BACK TO CITY', kind: 'ghost', value: 'back' }, { label: 'REMATCH', kind: 'ok', value: 'rematch' }] });
+async function hireDemo() {
+  const frames = { junior: 'q1_r0_down_0', senior: 'q0_r3_down_0' };
+  const r = await ui.hireChoice({ newcomer: { type: 'senior', role: '10x Cracked Dev', income_per_min: 150, frame: 'q0_r3_down_0' },
+    team: co.employees.map(e => ({ ...e, frame: frames[e.id] })), desks: 3, used: 3, bonus: 120 });
+  if (r.action === 'fire') { const x = co.employees.find(y => y.id === r.type); x.count--; co.employees.find(y => y.id === 'senior').count++; ui.toast(`${r.who.split(',')[0]} is out. Welcome aboard!`, 'gold'); }
+  else if (r.action === 'upgrade') hud.open('hq'); else { cash += 120; ui.toast('Kept the team (+$120 referral bonus)', 'good'); }
+  syncHud();
+}
+setInterval(() => {                                  // income accrues, prices drift (the server does this for real)
+  co.accrued += co.employees.reduce((a, e) => a + e.count * e.income_per_min, 0) / 60;
+  for (const t of TICKERS) { t.price = Math.max(1, t.price * (1 + (Math.random() - 0.49) * 0.02)); t.history.push(t.price); if (t.history.length > 120) t.history.shift(); t.change = t.price / t.history[0] - 1; }
+  if (!hud.isOpen || hud.tab !== 'shop') syncHud();
+}, 1000);
+hud.ready.then(() => { syncHud(); if (new URLSearchParams(location.search).get('pad')) hud.open(new URLSearchParams(location.search).get('pad')); });   // ?pad=shop|market|hq
+// ---- chat: log + textbox; nearby bots chatter (the real client sends/receives through the server, 150-unit radius) ----
+const chat = new Chat({ base: 'assets/' }); window.sandboxChat = chat; hud.attachChat(chat);   // dock under the minimap + CHAT tab in the HypePad
+chat.addEventListener('send', e => { chat.push({ from: 'You', text: e.detail.text, rank: me.flags & 7, self: true }); city()?.say(me.id, e.detail.text); });
+chat.input.addEventListener('focus', () => keys.clear());
+chat.addEventListener('inspect', e => inspect(e.detail.id));
+const LINES = ['anyone hiring prompt engineers?', 'just raised a pre-seed on a napkin', 'is this the line for Demo Day?', 'my agent wrote my pitch, wish me luck',
+  'GPUX to the moon', 'we pivoted to AI. again.', 'who wants to cowork at the cafe', 'my mom says the basement is not an office', 'lfg', 'selling HYPE before it dumps',
+  'does anyone have an NDA pack i can borrow', 'synergy is a lifestyle'];
+setInterval(() => {
+  const near = fake.filter(f => Math.hypot(f.x - me.x, f.y - me.y) < 150); if (!near.length || Math.random() < 0.4) return;
+  const f = near[Math.floor(Math.random() * near.length)], text = LINES[Math.floor(Math.random() * LINES.length)];
+  if (Math.random() < 0.3) return city()?.emote(f.id, EMOTE_MEMES[Math.floor(Math.random() * EMOTE_MEMES.length)]);
+  chat.push({ id: f.id, from: f.name, text, rank: f.flags & 7 }); city()?.say(f.id, text);
+}, 2500);
+const keys = new Set(); let joy = null, mini = null, full = false;
+const miniEl = document.getElementById('mini');
+function toggleMap() { full = !full; pick = null; miniEl.classList.toggle('full', full); miniEl.width = full ? Math.min(innerWidth, innerHeight) : 240; miniEl.height = miniEl.width; }
+let hover = null, pick = null;                               // pick: the drop-off chosen on the full map (render/minimap.js)
+function setPick(at, mode) {
+  const plan = city().plan, car = onMainRoad(plan, me.x, me.y), d = dropPoint(plan, at, mode);
+  pick = { ...d, at, mode, car, note: 'Cars pick you up on a main road', path: mode === 'drive' && car ? roadPath(plan, me, d) : null };
+  window.sandboxSurge?.setDrop({ x: at.x, y: at.y, name: d.name, mode });
+}
+const mapPx = e => { const r = miniEl.getBoundingClientRect(); return [(e.clientX - r.left) * miniEl.width / r.width, (e.clientY - r.top) * miniEl.height / r.height]; };
+const mapXY = e => { const r = miniEl.getBoundingClientRect(); return mini && mini.toWorld((e.clientX - r.left) * miniEl.width / r.width, (e.clientY - r.top) * miniEl.height / r.height); };
+miniEl.addEventListener('mousemove', e => { hover = full ? mapXY(e) : null; });
+miniEl.addEventListener('click', e => {                 // corner map: open it. Full map: pick a drop-off (Shift: travel there).
+  if (!full) return toggleMap();
+  const b = pick && mini.pickButton(...mapPx(e));
+  if (b === 'cancel') { pick = null; return; }
+  if (b === 'drive' || b === 'fly') return setPick(pick.at, b);
+  if (b === 'go') { const p = pick; toggleMap(); hover = null; return startRide(p.mode, ridePick(p.mode), { x: p.x, y: p.y }); }
+  const to = mapXY(e); if (!to) return;
+  if (!e.shiftKey) return setPick(to, pick ? pick.mode : onMainRoad(city().plan, me.x, me.y) ? 'drive' : 'fly');
+  const fade = document.getElementById('fade'); fade.style.opacity = 1; toggleMap(); hover = null;
+  setTimeout(() => { me.x = clamp(to.x, 0, WORLD); me.y = clamp(to.y, 0, WORLD); fade.style.opacity = 0; }, 250);
+});
+let pitchRuns = 0;
+function openScene(name) {   // demo: a scripted run, then the general results screen
+  if (minigame) return; minigame = name; game.scene.pause('CityScene'); city().scene.setVisible(false);
+  const lose = name === 'PitchScene' && (Q.get('pitch') === 'lose' || pitchRuns++ % 2 === 1);
+  game.scene.start(name, { demo: true, lose, shake: screens.settingsNow.shake, onEnd: r => endScene(name, r) });
+  cityHelp.style.display = emotes.el.style.display = 'none'; gameHelp = helpButton(ui, name === 'PitchScene' ? 'pitch' : 'poach', { style: 'position:fixed;right:12px;bottom:56px;z-index:25' });
+}
+let gameHelp = null;
+async function endScene(name, r) {
+  let next;
+  if (name === 'PitchScene') {
+    const won = r.outcome === 'win', grade = ['SEED ROUND SECURED', 'SEED ROUND SECURED', 'SERIES B FUNDED', 'DECACORN KEYNOTE'][r.stars] || 'FUNDED';
+    if (won) { cash += 1500 * r.stars; rp += 15 * r.stars; } else rp = Math.max(0, rp - 20);
+    next = await ui.result({ outcome: r.outcome, title: won ? grade : 'INVESTORS WALKED OUT', subtitle: won ? 'Keynote pitch' : 'You said the quiet part out loud.', stars: r.stars,
+      stats: [{ label: 'VALUATION', value: r.valuation }, { label: 'CREDIBILITY', value: r.credibility + '%' }],
+      rewards: won ? [{ icon: 'cash', text: `+$${(1500 * r.stars).toLocaleString()}`, good: true }, { icon: 'rp', text: `+${15 * r.stars} RP`, good: true }] : [{ icon: 'rp', text: '-20 LP', good: false }],
+      buttons: [{ label: 'BACK TO CITY', kind: 'ghost', value: 'back' }, { label: won ? 'PITCH AGAIN' : 'TRY AGAIN', kind: 'ok', value: 'again' }] });
+  } else {
+    const ok = r.hires > r.lawsuits; if (ok) rp += 10; cash -= r.lawsuits * 300;
+    next = await ui.result({ outcome: ok ? 'win' : 'lose', title: ok ? 'RAID SUCCESSFUL' : 'RAID FAILED', subtitle: 'Rival office: Synergy Dynamics',
+      stats: [{ label: 'POACHED', value: r.hires }, { label: 'GOT AWAY', value: r.escaped }, { label: 'LAWSUITS', value: r.lawsuits }],
+      rewards: [...(r.hires ? [{ icon: 'employees', text: `+${r.hires} hire${r.hires > 1 ? 's' : ''} (if desks allow)`, good: true }] : []), ...(r.lawsuits ? [{ icon: 'nda_pack', text: `-$${r.lawsuits * 300} in legal fees`, good: false }] : []), ...(ok ? [{ icon: 'rp', text: '+10 LP', good: true }] : [])],
+      buttons: [{ label: 'BACK TO CITY', kind: 'ghost', value: 'back' }, { label: 'RAID AGAIN', kind: 'ok', value: 'again' }] });
+  }
+  closeScene(); syncHud(); if (next === 'again') openScene(name);
+}
+function closeScene() { gameHelp?.remove(); gameHelp = null; cityHelp.style.display = emotes.el.style.display = ''; if (minigame) { game.scene.stop(minigame); game.scene.resume('CityScene'); city().scene.setVisible(true); minigame = null; } }
+addEventListener('keydown', e => {
+  if (chat.isTyping || hud.isTyping || duel.isTyping || document.querySelector('.ui-back')) return;
+  if (e.key === 'Enter') { e.preventDefault(); hud.isOpen ? hud.open('chat') : chat.open(); return; }
+  const k = e.key.toLowerCase(); keys.add(k);
+  if (k === 'g') { grid = !grid; city().setGrid(grid); } if (k === 'f') { grade = !grade; city().setGrade(grade); }
+  if (k === 'h') { me.x = hotspot.x + 60; me.y = hotspot.y + 60; }
+  if (e.shiftKey && /^Digit[1-5]$/.test(e.code)) { rp = RANKS[+e.code[5] - 1].min_rp + 30; syncHud(); }
+  if (k === 'tab') { e.preventDefault(); hud.toggle(); }
+  if (k === '+' || k === '=') city().setZoom(zoom = Math.min(3, zoom + 0.25)); if (k === '-') city().setZoom(zoom = Math.max(0.5, zoom - 0.25));
+  if (k === 'p' || k === 'o') openScene(k === 'p' ? 'PitchScene' : 'PoachScene');
+  if (k === 'm') toggleMap();
+  if (k === 'b' || k === 'v') startRide(k === 'b' ? 'fly' : 'drive', ridePick(k === 'b' ? 'fly' : 'drive'));
+  if (k === 'k') startDuel();
+  if (k === 'j') hireDemo();
+  if (k === 'escape') { if (hud.isOpen) hud.close(); else if (full) toggleMap(); else if (minigame) closeScene(); else if (!onTitle) openMenu(); }
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+let lastAxis = 'x';   // no diagonal walking: when both axes are held, the most recently pressed one wins
+addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (['arrowleft', 'arrowright', 'a', 'd'].includes(k)) lastAxis = 'x'; if (['arrowup', 'arrowdown', 'w', 's'].includes(k)) lastAxis = 'y'; });
+const el = document.getElementById('game');
+el.addEventListener('touchstart', e => { const t = e.touches[0]; joy = { x0: t.clientX, y0: t.clientY, dx: 0, dy: 0 }; });
+el.addEventListener('touchmove', e => { const t = e.touches[0]; if (joy) { joy.dx = t.clientX - joy.x0; joy.dy = t.clientY - joy.y0; } e.preventDefault(); }, { passive: false });
+el.addEventListener('touchend', () => joy = null);
+
+// ---- title screen, connecting screen, Esc menu, settings ----
+let onTitle = false, tourT = 0, ridePanel = false;
+const gameUi = on => { for (const el of [hud.bar, hud.btn, chat.el, miniEl, cityHelp, emotes.el, document.getElementById('hud')]) el.style.display = on ? '' : 'none'; if (!on) hud.close(); };
+function applySettings(st) { city()?.setGrade?.(st.grade); grade = st.grade; city()?.setBubbles?.(st.bubbles); miniEl.style.visibility = st.minimap ? '' : 'hidden'; }
+screens.addEventListener('settings', e => applySettings(e.detail));
+async function showTitle() {
+  onTitle = true; gameUi(false); city().setMe(-1);
+  const { name, look } = await screens.title({ online: 1203 });
+  screens.loading('Connecting to the city...'); await new Promise(r => setTimeout(r, 900));
+  me.name = name; me.look = look; onTitle = false; city().setMe(me.id); city().setCameraTarget(null); gameUi(true); screens.hideLoading(); syncHud();
+  ui.toast(`Welcome to the city, ${name}!`, 'gold');
+}
+async function openMenu() { const v = await screens.menu(); if (v === 'leave') showTitle(); }
+let last = performance.now(), booted = false;
+game.events.on('step', () => {                         // runs once per Phaser frame, before scenes update
+  const c = city(); if (!c || !c.plan) return;
+  if (!booted) { booted = true; applySettings(screens.settingsNow); if (![...Q.keys()].length || Q.has('title')) showTitle(); if (Q.get('zoom')) c.setZoom(zoom = +Q.get('zoom')); if (location.search.includes('pitch')) openScene('PitchScene'); if (location.search.includes('poach')) openScene('PoachScene'); if (Q.has('duel')) startDuel(); if (Q.has('hire')) hireDemo(); if (Q.get('result')) resultDemo(Q.get('result')); c.events.on('player-click', id => inspect(id)); if (Q.get('inspect')) inspect(Q.get('inspect')); if (Q.get('vs')) setTimeout(() => ui.versus({ me: myProfile, opp: profileOf(Q.get('vs')), title: 'DUEL: YOU VS ' + profileOf(Q.get('vs')).name.toUpperCase(), stakes: 'Winner +25 LP, loser -10 LP' }), 500); if (Q.has('map')) toggleMap(); if (xy('drop')) { if (!full) toggleMap(); setPick({ x: xy('drop')[0], y: xy('drop')[1] }, Q.get('dropmode') || (onMainRoad(c.plan, me.x, me.y) ? 'drive' : 'fly')); } if (Q.get('ride')) { const d = xy('drop') && dropPoint(c.plan, { x: xy('drop')[0], y: xy('drop')[1] }, Q.get('ride')); if (d) { pick = null; if (full) toggleMap(); } startRide(Q.get('ride'), undefined, d ? { x: d.x, y: d.y } : undefined); } if (Q.get('tut')) showTutorial(ui, Q.get('tut'), { force: true }); if (Q.has('emotes')) emotes.openPicker(); if (Q.has('surge')) { if (Q.get('surge')) { const p = [{ x: hotspot.x, y: hotspot.y, name: 'Demo Day' }, ...VENUES][+Q.get('surge')]; surge.setDrop(p); } hud.open('ride'); } }
+  if (!ridePanel) { ridePanel = true; fillRideTypes(); const $ = id => document.getElementById(id);
+    $('rpMode').onchange = () => { fillRideTypes(); $('rpMode').blur(); }; $('rpType').onchange = () => $('rpType').blur(); $('rpGo').onclick = () => { startRide($('rpMode').value, $('rpType').value || undefined); $('rpGo').blur(); };
+    $('rpRoad').onclick = () => { const p = nearestRoad(me.x, me.y); me.x = p.x; me.y = p.y; $('rpMode').value = 'drive'; fillRideTypes(); $('rpRoad').blur(); }; }   // ?ride=fly|drive: call one at once
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (onTitle) { tourT += dt; c.setCameraTarget(5000 + Math.cos(tourT * 0.05) * 700, 5000 + Math.sin(tourT * 0.05) * 500); }
+  if (!minigame) {
+    let dx = onTitle ? 0 : (keys.has('arrowright') || keys.has('d')) - (keys.has('arrowleft') || keys.has('a')), dy = onTitle ? 0 : (keys.has('arrowdown') || keys.has('s')) - (keys.has('arrowup') || keys.has('w'));
+    if (joy) { const m = Math.hypot(joy.dx, joy.dy); if (m > 12) { if (Math.abs(joy.dx) > Math.abs(joy.dy)) { dx = Math.sign(joy.dx); dy = 0; } else { dx = 0; dy = Math.sign(joy.dy); } } }
+    else if (dx && dy) { if (lastAxis === 'x') dy = 0; else dx = 0; }
+    const myRide = rides.find(r => r.id === me.id);
+    if (myRide) {                                            // riding: the ride moves you (render/rides.js)
+      const st = rideState(myRide, Date.now() / 1000);
+      if (st.done) { rides = rides.filter(r => r !== myRide); me.flying = false; if (st.rider) { me.x = st.rider.x; me.y = st.rider.y; } }   // you stay where the ride dropped you
+      else { me.x = st.rider.x; me.y = st.rider.y; me.flying = myRide.mode === 'fly' && !st.rider.visible; me.heading = st.vehicle.heading; dx = dy = 0; }
+    }
+    const m = Math.hypot(dx, dy); if (m) { me.x = clamp(me.x + dx / m * SPEED * dt, 0, WORLD); me.y = clamp(me.y + dy / m * SPEED * dt, 0, WORLD); me.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'); }
+    nextJump -= dt; if (nextJump <= 0) { hotspot = jump(); nextJump = 60; chat.push({ kind: 'system', text: 'Demo Day moved! Check the map (M).' }); opps.forEach(o => { o.x = hotspot.x + rnd() * 400; o.y = hotspot.y + rnd() * 400; }); fake.forEach(retarget); }
+    for (const f of fake) {
+      const ddx = f.tx - f.x, ddy = f.ty - f.y, d = Math.hypot(ddx, ddy);
+      if (f.wait > 0 || d < 3) { f.wait -= dt; if (f.wait <= 0) retarget(f); continue; }
+      const v = Math.min(60 * dt, d); f.x += ddx / d * v; f.y += ddy / d * v;
+    }
+    c.setMe(onTitle ? -1 : me.id); c.setPlayers(onTitle ? fake : [...fake, me]); c.setHotspot(hotspot.x, hotspot.y, 200); c.setOpportunities(opps); c.setRides(rides); if (!c._names) c.setNames();
+  }
+  if (!mini) mini = new Minimap(c.plan, miniEl);
+  mini.draw({ me, players: fake, opps, flights: rides.filter(r => r.mode === 'fly').map(r => ({ ...rideState(r, Date.now() / 1000).vehicle })).filter(v => v.alt > 0.05), hotspot: { ...hotspot, r: 200 }, jumpIn: nextJump, full, hover, pick, font: 'KenneyPixel', t: now / 1000 });
+  document.getElementById('hud').textContent = `${rides.length ? `ride ${rideState(rides[0], Date.now() / 1000).phase}   ` : ''}FPS ${Math.round(game.loop.actualFps)}   pos ${me.x | 0},${me.y | 0}   hotspot ${hotspot.x | 0},${hotspot.y | 0} (jump in ${nextJump | 0}s)\nWASD/arrows move | G grid | F grade ${grade ? 'on' : 'off'} | P pitch | O poach | Esc back | H hotspot | Shift+1-5 rank | 1-8 emotes | +/- zoom | M map (tap a spot to pick a drop-off, Shift+click to travel) | B fly, V car (pickup on a main road) to Demo Day, or use the RIDES panel | TAB HypePad | ENTER chat | K duel | J hire`;
+});
+</script></body></html>

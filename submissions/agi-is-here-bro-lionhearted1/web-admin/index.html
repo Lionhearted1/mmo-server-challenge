@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>AGI is here, bro · operator panel</title>
+<style>
+  :root { --bg: #14161f; --panel: #1d2030; --line: #2e3348; --text: #e6e8f0; --muted: #8d93aa; --accent: #fdbe53; --good: #63c74d; --bad: #e43b44; --blue: #5aa9e6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select { font: inherit; color: var(--text); background: #262a3d; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.on { background: var(--accent); color: #1b1b1b; border-color: var(--accent); }
+  input[type=number] { width: 90px; }
+  .muted { color: var(--muted); }
+  .hidden { display: none !important; }
+  #login { max-width: 320px; margin: 15vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+  #login h1 { font-size: 18px; margin: 0 0 4px; }
+  #login form { display: flex; gap: 8px; margin-top: 16px; }
+  #login input { flex: 1; }
+  #loginMsg { color: var(--bad); min-height: 1.4em; margin-top: 8px; }
+  #app { display: grid; grid-template-columns: minmax(300px, 1fr) 460px; grid-template-rows: auto 1fr; height: 100vh; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 16px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; }
+  header .grow { flex: 1; }
+  #mapWrap { position: relative; overflow: hidden; border-right: 1px solid var(--line); }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #mapInfo { position: absolute; left: 8px; bottom: 8px; background: rgba(20,22,31,.85); padding: 4px 8px; border-radius: 4px; pointer-events: none; }
+  #mapHelp { position: absolute; right: 8px; top: 8px; background: rgba(20,22,31,.85); padding: 4px 8px; border-radius: 4px; }
+  #pickBanner { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); background: var(--accent); color: #1b1b1b; padding: 4px 10px; border-radius: 4px; font-weight: 600; }
+  aside { display: flex; flex-direction: column; min-height: 0; }
+  section { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  #listSec { flex: 1; min-height: 160px; display: flex; flex-direction: column; }
+  #search { width: 100%; }
+  #tableWrap { flex: 1; overflow: auto; margin-top: 6px; border: 1px solid var(--line); border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 3px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid #23273a; }
+  th:nth-child(2), td:nth-child(2) { text-align: left; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+  th { position: sticky; top: 0; background: var(--panel); cursor: pointer; user-select: none; color: var(--muted); font-weight: 600; }
+  th.sorted { color: var(--accent); }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #23273a; }
+  tbody tr.sel { background: #3a3220; }
+  #listNote { margin-top: 4px; }
+  dl { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2px 10px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #log { max-height: 120px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  #log div { padding: 1px 0; }
+  #log .ok { color: var(--good); }
+  #log .err { color: var(--bad); }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 3px; background: #3a3220; color: var(--accent); font-size: 11px; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h1>Operator panel</h1>
+  <div class="muted">AGI is here, bro server. The password is the server's ADMIN_PASSWORD.</div>
+  <form id="loginForm" autocomplete="off">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button type="submit">Log in</button>
+  </form>
+  <div id="loginMsg"></div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>Operator panel</h1>
+    <span id="status" class="muted">connecting…</span>
+    <span class="grow"></span>
+    <button id="logout">Log out</button>
+  </header>
+
+  <div id="mapWrap">
+    <canvas id="map"></canvas>
+    <div id="mapHelp" class="muted">Scroll to zoom, drag to pan, click a player to select. <button id="fit">Fit</button></div>
+    <div id="pickBanner" class="hidden"></div>
+    <div id="mapInfo" class="muted"></div>
+  </div>
+
+  <aside>
+    <section id="listSec">
+      <h2>Players</h2>
+      <input id="search" type="search" placeholder="Search by id or name">
+      <div id="tableWrap">
+        <table>
+          <thead><tr>
+            <th data-k="id">ID</th><th data-k="name">Name</th><th data-k="pos">Position</th><th data-k="energy">Energy</th>
+            <th data-k="stamina">Stamina</th><th data-k="lp">LP</th><th data-k="cash">Wallet</th><th data-k="online_s">Online</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div id="listNote" class="muted"></div>
+    </section>
+
+    <section id="detail">
+      <h2>Selected player</h2>
+      <div id="noSel" class="muted">Click a player on the map or in the list.</div>
+      <div id="sel" class="hidden">
+        <dl>
+          <dt>ID</dt><dd id="dId"></dd><dt>Name</dt><dd id="dName"></dd>
+          <dt>Position</dt><dd id="dPos"></dd><dt>Layer</dt><dd id="dLayer"></dd>
+          <dt>Energy</dt><dd id="dEnergy"></dd><dt>Stamina</dt><dd id="dStamina"></dd>
+          <dt>LP</dt><dd id="dLp"></dd><dt>Rank</dt><dd id="dRank"></dd>
+          <dt>Wallet</dt><dd id="dCash"></dd><dt>Earned</dt><dd id="dEarned"></dd>
+          <dt>Online</dt><dd id="dOnline"></dd><dt>Activity</dt><dd id="dBusy"></dd>
+        </dl>
+        <div class="row">
+          <select id="stat">
+            <option value="lp">LP</option>
+            <option value="cash">Money (wallet, $K)</option>
+            <option value="energy">Energy</option>
+            <option value="stamina">Stamina</option>
+          </select>
+          <input id="amount" type="number" min="1" max="1000000" step="1" value="10">
+          <button id="give">Give</button>
+          <button id="take">Take</button>
+        </div>
+        <div class="row">
+          Teleport to <input id="tpX" type="number" min="0" max="10000" placeholder="x"> <input id="tpY" type="number" min="0" max="10000" placeholder="y">
+          <button id="tpPick">Pick on map</button>
+          <button id="tpGo">Teleport</button>
+        </div>
+        <div class="muted" style="margin-top:4px">Teleports keep the player's layer, refuse blocked cells and buildings, and must be at least 320 units.</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Map event (Demo Day rewards at a spot)</h2>
+      <div id="eventNow" class="muted"></div>
+      <div class="row">
+        At <input id="evX" type="number" min="0" max="10000" placeholder="x"> <input id="evY" type="number" min="0" max="10000" placeholder="y">
+        for <input id="evSecs" type="number" min="1" max="3600" value="60" style="width:70px"> s
+      </div>
+      <div class="row">
+        <button id="evPick">Pick on map</button>
+        <button id="evGo">Start event</button>
+        <button id="evEnd">End event</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Log</h2>
+      <div id="log"></div>
+    </section>
+  </aside>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const S = { token: sessionStorage.getItem('adminToken') || '', snap: null, terrain: null, sel: null, sort: { k: 'id', dir: 1 }, pick: null, view: null, timer: 0 };
+const WORLD = 10000;
+
+// ---------------------------------------------------------------- api
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: S.token ? { Authorization: 'Bearer ' + S.token, 'Content-Type': 'text/plain' } : { 'Content-Type': 'text/plain' }, body, cache: 'no-store' });
+  if (r.status === 401 && path !== '/api/login') { showLogin('Session ended. Log in again.'); throw new Error('401'); }
+  let j = {};
+  try { j = await r.json(); } catch (e) { j = { ok: false, error: 'bad reply (' + r.status + ')' }; }
+  if (!r.ok && j.ok === undefined) j.ok = false;
+  return j;
+}
+
+function showLogin(msg) {
+  clearInterval(S.timer);
+  S.token = ''; sessionStorage.removeItem('adminToken');
+  $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+  $('loginMsg').textContent = msg || '';
+  $('pw').value = ''; $('pw').focus();
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginMsg').textContent = 'Checking…';
+  const j = await api('POST', '/api/login', $('pw').value).catch(() => ({ ok: false, error: 'server not reachable' }));
+  $('pw').value = '';
+  if (!j.ok) { $('loginMsg').textContent = j.error || 'Login failed'; return; }
+  S.token = j.token; sessionStorage.setItem('adminToken', j.token);
+  start();
+});
+
+$('logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); showLogin('Logged out.'); };
+
+async function start() {
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  try { S.terrain = await api('GET', '/api/terrain'); } catch (e) { return; }
+  buildTerrain();
+  resize(); fit();
+  await poll();
+  clearInterval(S.timer);
+  S.timer = setInterval(poll, 1000);
+}
+
+async function poll() {
+  let s;
+  try { s = await api('GET', '/api/snapshot'); } catch (e) { return; }
+  if (s.tick === null || s.tick === undefined) { $('status').textContent = 'waiting for the first snapshot…'; return; }
+  S.snap = s;
+  S.byId = new Map(s.players.map(p => [p.id, p]));
+  render();
+}
+
+// ---------------------------------------------------------------- formatting
+const fmtInt = v => (v | 0).toLocaleString('en-US');
+const fmtPos = p => `${Math.round(p.x)}, ${Math.round(p.y)}`;
+const fmtCash = v => '$' + Number(v).toLocaleString('en-US') + 'K';
+const fmtEnergy = p => p.energy ? `${p.energy[0]}/${p.energy[1]}` : '—';
+function fmtTime(s) {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(sec).padStart(2, '0')}s`;
+}
+function log(text, ok) {
+  const d = document.createElement('div');
+  d.className = ok ? 'ok' : 'err';
+  d.textContent = new Date().toLocaleTimeString() + '  ' + text;
+  $('log').prepend(d);
+  while ($('log').childElementCount > 100) $('log').lastChild.remove();
+}
+
+// ---------------------------------------------------------------- list and details
+const MAX_ROWS = 500;
+function sortKey(p, k) {
+  if (k === 'pos') return p.x * 1e5 + p.y;
+  if (k === 'energy') return p.energy ? p.energy[0] : -1;
+  if (k === 'stamina') return 0;
+  if (k === 'name') return p.name.toLowerCase();
+  return p[k];
+}
+
+function render() {
+  const s = S.snap;
+  const ev = s.event ? ` · event at ${Math.round(s.event.x)}, ${Math.round(s.event.y)} (${s.event.left_s}s left)` : '';
+  $('status').textContent = `tick ${fmtInt(s.tick)} · ${fmtInt(s.online)} online · Demo Day at ${Math.round(s.hotspot.x)}, ${Math.round(s.hotspot.y)}${ev}`;
+  $('eventNow').textContent = s.event ? `Running at ${Math.round(s.event.x)}, ${Math.round(s.event.y)}, ${s.event.left_s}s left (games started there pay Demo Day rewards; the real Demo Day is unchanged).` : 'No event running.';
+
+  const q = $('search').value.trim().toLowerCase();
+  let list = s.players;
+  if (q) list = list.filter(p => String(p.id) === q || String(p.id).startsWith(q) || p.name.toLowerCase().includes(q));
+  const { k, dir } = S.sort;
+  list = list.slice().sort((a, b) => { const x = sortKey(a, k), y = sortKey(b, k); return (x < y ? -1 : x > y ? 1 : a.id - b.id) * dir; });
+  const tb = $('rows');
+  const frag = document.createDocumentFragment();
+  for (const p of list.slice(0, MAX_ROWS)) {
+    const tr = document.createElement('tr');
+    tr.dataset.id = p.id;
+    if (p.id === S.sel) tr.className = 'sel';
+    for (const v of [p.id, p.name, fmtPos(p), fmtEnergy(p), '—', fmtInt(p.lp), fmtCash(p.cash), fmtTime(p.online_s)]) {
+      const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+    }
+    frag.appendChild(tr);
+  }
+  tb.replaceChildren(frag);
+  $('listNote').textContent = list.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${fmtInt(list.length)}. Search to narrow the list.` : `${fmtInt(list.length)} shown.`;
+  document.querySelectorAll('th').forEach(th => th.classList.toggle('sorted', th.dataset.k === k));
+  renderDetail();
+  draw();
+}
+
+function renderDetail() {
+  const p = S.sel != null && S.byId ? S.byId.get(S.sel) : null;
+  $('noSel').classList.toggle('hidden', !!p);
+  $('sel').classList.toggle('hidden', !p);
+  if (!p) {
+    if (S.sel != null) $('noSel').textContent = `Player ${S.sel} is not online any more.`;
+    return;
+  }
+  $('dId').textContent = p.id; $('dName').textContent = p.name;
+  $('dPos').textContent = fmtPos(p); $('dLayer').textContent = p.layer;
+  $('dEnergy').textContent = p.energy ? fmtEnergy(p) : 'not in this build';
+  $('dStamina').textContent = 'not in the game yet';
+  $('dLp').textContent = fmtInt(p.lp); $('dRank').textContent = p.rank;
+  $('dCash').textContent = fmtCash(p.cash); $('dEarned').textContent = fmtCash(p.earned);
+  $('dOnline').textContent = fmtTime(p.online_s);
+  $('dBusy').textContent = p.busy ? 'in a minigame or duel' : 'free';
+}
+
+function select(id) { S.sel = id; render(); }
+
+$('rows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr) select(Number(tr.dataset.id)); });
+$('search').addEventListener('input', () => { if (S.snap) render(); });
+$('search').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !S.snap) return;
+  const first = $('rows').querySelector('tr');
+  if (first) { select(Number(first.dataset.id)); centreOn(S.byId.get(S.sel)); }
+});
+document.querySelectorAll('th').forEach(th => th.addEventListener('click', () => {
+  const k = th.dataset.k;
+  S.sort = { k, dir: S.sort.k === k ? -S.sort.dir : (k === 'name' || k === 'id' ? 1 : -1) };
+  if (S.snap) render();
+}));
+
+// ---------------------------------------------------------------- commands
+async function send(line) {
+  let j;
+  try { j = await api('POST', '/api/cmd', line); } catch (e) { return; }
+  if (j.ok) log(j.message, true); else log(`${line}: ${j.error || 'failed'}`, false);
+  poll();
+  return j.ok;
+}
+function amount() {
+  const n = Number($('amount').value);
+  if (!Number.isInteger(n) || n < 1 || n > 1000000) { log('Amount must be a whole number from 1 to 1,000,000', false); return null; }
+  return n;
+}
+$('give').onclick = () => { const n = amount(); if (n && S.sel != null) send(`give ${S.sel} ${$('stat').value} ${n}`); };
+$('take').onclick = () => { const n = amount(); if (n && S.sel != null) send(`take ${S.sel} ${$('stat').value} ${n}`); };
+function coords(xi, yi) {
+  const x = Number($(xi).value), y = Number($(yi).value);
+  if ($(xi).value === '' || $(yi).value === '' || !(x >= 0 && x <= WORLD && y >= 0 && y <= WORLD)) { log('Enter x and y from 0 to 10,000', false); return null; }
+  return [x, y];
+}
+$('tpGo').onclick = () => { const c = coords('tpX', 'tpY'); if (c && S.sel != null) send(`tp ${S.sel} ${c[0]} ${c[1]}`); };
+$('evGo').onclick = () => {
+  const c = coords('evX', 'evY'), secs = Number($('evSecs').value);
+  if (!c) return;
+  if (!Number.isInteger(secs) || secs < 1 || secs > 3600) { log('Seconds must be 1 to 3600', false); return; }
+  send(`event ${c[0]} ${c[1]} ${secs}`);
+};
+$('evEnd').onclick = () => send('event end');
+function setPick(kind) {
+  S.pick = S.pick === kind ? null : kind;
+  $('tpPick').classList.toggle('on', S.pick === 'tp');
+  $('evPick').classList.toggle('on', S.pick === 'ev');
+  $('pickBanner').classList.toggle('hidden', !S.pick);
+  $('pickBanner').textContent = S.pick === 'tp' ? 'Click the map to choose where to teleport' : S.pick === 'ev' ? 'Click the map to choose where the event starts' : '';
+}
+$('tpPick').onclick = () => setPick('tp');
+$('evPick').onclick = () => setPick('ev');
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.pick) setPick(null); });
+
+// ---------------------------------------------------------------- map
+const cv = $('map'), ctx = cv.getContext('2d');
+let terrainImg = null;
+
+function buildTerrain() {
+  const t = S.terrain, g = t.grid;
+  const c = document.createElement('canvas'); c.width = g; c.height = g;
+  const x = c.getContext('2d'), img = x.createImageData(g, g), d = img.data;
+  const put = (i, r, gg, b) => { d[i * 4] = r; d[i * 4 + 1] = gg; d[i * 4 + 2] = b; d[i * 4 + 3] = 255; };
+  for (let r = 0; r < g; r++) for (let col = 0; col < g; col++) {
+    const i = r * g + col;
+    let m = 1;
+    if (t.rows) m = parseInt(t.rows[r][col], 16);
+    if (m === 0) put(i, 10, 11, 16);            // blocked for everyone
+    else if (m & 1) put(i, 34, 40, 52);         // walkable on foot
+    else put(i, 26, 46, 74);                    // other layers only (water)
+    if (t.city && t.city[r][col] === '1') put(i, 58, 62, 80);  // building
+  }
+  x.putImageData(img, 0, 0);
+  terrainImg = c;
+}
+
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
+  S.dpr = dpr;
+  draw();
+}
+function fit() {
+  const w = cv.width, h = cv.height, scale = Math.min(w, h) / WORLD * 0.96;
+  S.view = { scale, ox: (w - WORLD * scale) / 2, oy: (h - WORLD * scale) / 2 };
+  draw();
+}
+function centreOn(p) {
+  if (!p) return;
+  const v = S.view;
+  v.scale = Math.max(v.scale, Math.min(cv.width, cv.height) / 1500);
+  v.ox = cv.width / 2 - p.x * v.scale; v.oy = cv.height / 2 - p.y * v.scale;
+  draw();
+}
+window.addEventListener('resize', () => { const v = S.view; resize(); if (!v) fit(); });
+$('fit').onclick = fit;
+
+const toScreen = (x, y) => [S.view.ox + x * S.view.scale, S.view.oy + y * S.view.scale];
+const toWorld = (sx, sy) => [(sx - S.view.ox) / S.view.scale, (sy - S.view.oy) / S.view.scale];
+
+function draw() {
+  if (!S.view) return;
+  const { scale } = S.view, dpr = S.dpr || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0d0f15'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const [x0, y0] = toScreen(0, 0);
+  if (terrainImg) { ctx.imageSmoothingEnabled = false; ctx.drawImage(terrainImg, x0, y0, WORLD * scale, WORLD * scale); }
+  // plain grid every 500 units (stronger every 2,500)
+  ctx.lineWidth = 1;
+  for (let v = 0; v <= WORLD; v += 500) {
+    ctx.strokeStyle = v % 2500 === 0 ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.06)';
+    const [a, b] = toScreen(v, 0), [c2, d2] = toScreen(0, v);
+    ctx.beginPath(); ctx.moveTo(a, y0); ctx.lineTo(a, y0 + WORLD * scale); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x0, d2); ctx.lineTo(x0 + WORLD * scale, d2); ctx.stroke();
+  }
+  const s = S.snap;
+  if (!s) return;
+  // Demo Day
+  const [hx, hy] = toScreen(s.hotspot.x, s.hotspot.y);
+  ctx.fillStyle = 'rgba(253,190,83,.16)'; ctx.strokeStyle = '#fdbe53'; ctx.lineWidth = 1.5 * dpr;
+  if (s.event) ctx.setLineDash([6 * dpr, 4 * dpr]);
+  ctx.beginPath(); ctx.arc(hx, hy, Math.max(4 * dpr, s.hotspot.r * scale), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.setLineDash([]);
+  // players
+  const r = Math.max(1.5 * dpr, Math.min(4 * dpr, 8 * scale));
+  for (const p of s.players) {
+    const [px, py] = toScreen(p.x, p.y);
+    if (px < -10 || py < -10 || px > cv.width + 10 || py > cv.height + 10) continue;
+    ctx.fillStyle = p.busy ? '#e4a03b' : '#5aa9e6';
+    ctx.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+  const p = S.sel != null && S.byId ? S.byId.get(S.sel) : null;
+  if (p) {
+    const [px, py] = toScreen(p.x, p.y);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(px, py, 9 * dpr, 0, Math.PI * 2); ctx.stroke();
+    // the minimum teleport distance, so a pick inside it is obviously refused
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.setLineDash([3 * dpr, 4 * dpr]);
+    ctx.beginPath(); ctx.arc(px, py, 320 * scale, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = `${12 * dpr}px system-ui, sans-serif`; ctx.fillStyle = '#fff';
+    ctx.fillText(`${p.name} (${p.id})`, px + 12 * dpr, py - 8 * dpr);
+  }
+}
+
+let drag = null;
+cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, moved: false }; });
+window.addEventListener('mouseup', e => {
+  if (!drag) return;
+  const was = drag; drag = null;
+  if (was.moved || !S.view) return;
+  const rect = cv.getBoundingClientRect(), dpr = S.dpr || 1;
+  const sx = (e.clientX - rect.left) * dpr, sy = (e.clientY - rect.top) * dpr;
+  const [wx, wy] = toWorld(sx, sy);
+  if (S.pick) {
+    if (wx < 0 || wy < 0 || wx > WORLD || wy > WORLD) return;
+    const [xi, yi] = S.pick === 'tp' ? ['tpX', 'tpY'] : ['evX', 'evY'];
+    $(xi).value = Math.round(wx); $(yi).value = Math.round(wy);
+    setPick(null);
+    return;
+  }
+  if (!S.snap) return;
+  let best = null, bd = (12 * dpr) ** 2;
+  for (const p of S.snap.players) {
+    const [px, py] = toScreen(p.x, p.y), d = (px - sx) ** 2 + (py - sy) ** 2;
+    if (d < bd) { bd = d; best = p; }
+  }
+  if (best) select(best.id);
+});
+window.addEventListener('mousemove', e => {
+  if (S.view) {
+    const rect = cv.getBoundingClientRect(), dpr = S.dpr || 1;
+    const [wx, wy] = toWorld((e.clientX - rect.left) * dpr, (e.clientY - rect.top) * dpr);
+    if (wx >= 0 && wy >= 0 && wx <= WORLD && wy <= WORLD && e.target === cv) $('mapInfo').textContent = `x ${Math.round(wx)}, y ${Math.round(wy)}`;
+  }
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+  if (drag.moved) { const dpr = S.dpr || 1; S.view.ox += dx * dpr; S.view.oy += dy * dpr; drag.x = e.clientX; drag.y = e.clientY; draw(); }
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!S.view) return;
+  const rect = cv.getBoundingClientRect(), dpr = S.dpr || 1;
+  const sx = (e.clientX - rect.left) * dpr, sy = (e.clientY - rect.top) * dpr;
+  const [wx, wy] = toWorld(sx, sy);
+  const minScale = Math.min(cv.width, cv.height) / WORLD * 0.5, maxScale = 2 * dpr;
+  S.view.scale = Math.min(maxScale, Math.max(minScale, S.view.scale * Math.exp(-e.deltaY * 0.0015)));
+  S.view.ox = sx - wx * S.view.scale; S.view.oy = sy - wy * S.view.scale;
+  draw();
+}, { passive: false });
+
+if (S.token) start(); else showLogin('');
+</script>
+</body>
+</html>
