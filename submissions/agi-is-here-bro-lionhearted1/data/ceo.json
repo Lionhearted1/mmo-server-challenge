@@ -26,7 +26,7 @@
       "lp": [[0, 7, 10, 13], [0, 10, 15, 20], [0, 15, 22, 29], [0, 22, 32, 42], [0, 32, 45, 58]]
     },
     "duel": {
-      "_comment": "LP: winner gains base + (loser LP - winner LP) / lp_per_point, clamped; the loser loses loss_pct of that (100 keeps duels zero-sum, so two friends can't farm LP). Cash: each player bets their own stake (0 to max_stake, $1K); the winner takes both, a draw refunds. At Demo Day the pot is multiplied by the Demo Day roll, but the extra (minted) cash a player can win is capped at mint_cap ($1K) per mint_window_secs (60 = per minute).",
+      "_comment": "LP: winner gains base + (loser LP - winner LP) / lp_per_point, clamped, and capped so the loser never loses more LP than they have (beating a player at 0 LP pays 0); the loser loses loss_pct of that (100 keeps duels zero-sum, so two friends can't farm LP). Cash: each player bets their own stake (0 to max_stake, $1K); the winner takes both, a draw refunds. At Demo Day the pot is multiplied by the Demo Day roll, but the extra (minted) cash a player can win is capped at mint_cap ($1K) per mint_window_secs (60 = per minute).",
       "base": 25,
       "lp_per_point": 100,
       "min": 10,
