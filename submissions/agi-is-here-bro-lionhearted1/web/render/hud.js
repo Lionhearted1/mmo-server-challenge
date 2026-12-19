@@ -26,6 +26,8 @@ import { loadPeople, lookAvatar } from './looks.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const money = n => { n = Math.round(n || 0); const a = Math.abs(n), s = n < 0 ? '-' : '';
   return a >= 1e9 ? `${s}$${(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${s}$${(a / 1e6).toFixed(1)}M` : a >= 1e4 ? `${s}$${(a / 1e3).toFixed(1)}K` : `${s}$${a.toLocaleString('en-US')}`; };
+/** The HQ collect line: cash ready, plus the energy that comes with it when the HQ makes energy. */
+export const readyText = (cash, energy, perHour) => `ready ${money(cash)}${perHour ? ` + ${energy || 0} energy` : ''}`;
 
 const CSS = base => `
 @font-face{font-family:KenneyPixel;src:url(${base}fonts/KenneyPixel.ttf)} @font-face{font-family:KenneyMini;src:url(${base}fonts/KenneyMini.ttf)}
@@ -298,7 +300,7 @@ export class Hud extends EventTarget {
     const pct = c.desks ? Math.min(100, (c.desks_used || 0) / c.desks * 100) : 0;
     return `<button class="hc-btn" data-hq style="width:100%;margin-bottom:6px">ENTER HQ</button><div class="hc-hq"><div><canvas class="hc-turf" width="128" height="96"></canvas><div>${esc(cur.name)}</div>
         <div class="hc-mini">desks ${c.desks_used || 0}/${c.desks || 0}</div><div class="hc-meter"><i style="width:${pct}%"></i></div>
-        <div class="hc-row">${this.ico('income')}<div class="g">+${money(c.income_per_min)}/min<div class="hc-mini" data-ready>ready ${money(c.accrued)}</div></div><button class="hc-btn" data-collect ${c.accrued > 0 ? '' : 'disabled'}>COLLECT</button></div></div>
+        <div class="hc-row">${this.ico('income')}<div class="g">+${money(c.income_per_min)}/min${c.energy_per_hour ? `<div class="hc-mini">+${c.energy_per_hour} energy/h</div>` : ''}<div class="hc-mini" data-ready>${readyText(c.accrued, c.energy_ready, c.energy_per_hour)}</div></div><button class="hc-btn" data-collect ${c.accrued > 0 || c.energy_ready > 0 ? '' : 'disabled'}>COLLECT</button></div></div>
       <div><div class="hc-mini">TEAM</div><button class="hc-btn" data-team style="width:100%;margin:2px 0 4px">MANAGE TEAM${(c.waiting || []).some(e => e.count) ? ` - ${(c.waiting || []).reduce((a, e) => a + e.count, 0)} WAITING` : ''}</button>${(c.employees || []).filter(e => e.count).map(e => `<div class="hc-row">${this.ico('employees', true)}<div class="g">${esc(e.name)} x${e.count}<div class="hc-mini">about +${money(e.income_per_min)}/min each</div></div></div>`).join('') || '<div class="hc-mini">Nobody yet: raid a rival office.</div>'}
         ${(c.waiting || []).filter(e => e.count).map(e => `<div class="hc-row">${this.ico('employees', true)}<div class="g">${esc(e.name)} x${e.count}<div class="hc-mini">waiting - hiring from ${money(e.hire_cost || 0)}</div></div></div>`).join('')}
         <div class="hc-mini" style="margin-top:6px">MOVE HQ</div>${turfs.filter(t => t.id !== cur.id && (t.rank | 0) > (cur.rank | 0)).map(t => `<div class="hc-row">${this.ico('rank' + (t.rank | 0), true)}<div class="g">${esc(t.name)}<div class="hc-mini">${t.desks} desks</div></div>

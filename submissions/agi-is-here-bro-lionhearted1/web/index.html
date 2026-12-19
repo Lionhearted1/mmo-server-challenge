@@ -20,12 +20,17 @@
   .mg-touch button.hold{min-width:150px;background:#479f4a}
   .mg-touch button:active{transform:translateY(2px);box-shadow:none}
   @media (hover:hover) and (pointer:fine){.mg-touch{opacity:.55}}
-  @media (max-width:640px){#mini{width:120px;height:120px}}
+  #ping{position:fixed;right:10px;top:256px;z-index:19;font:bold 11px monospace;padding:2px 7px;border-radius:4px;background:rgba(0,0,0,.55);color:#7dff8a;pointer-events:none;white-space:nowrap}
+  #ping.warn{color:#ffd54a}
+  #ping.bad{color:#fff;background:#d33;animation:pingflash .8s steps(2) infinite}
+  @keyframes pingflash{50%{background:rgba(0,0,0,.55);color:#ff6b6b}}
+  @media (max-width:640px){#mini{width:120px;height:120px}#ping{top:136px}}
 </style>
 </head>
 <body>
 <div id="game"></div>
 <canvas id="mini" width="240" height="240" title="M: full map"></canvas>
+<div id="ping" title="Round trip to the server, measured from your own moves">PING --</div>
 <div id="prompt" style="display:none"></div>
 <div id="err"></div>
 <script src="lib/phaser.min.js"></script>

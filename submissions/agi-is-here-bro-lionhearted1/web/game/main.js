@@ -4,7 +4,7 @@ import { CityScene } from '../render/CityScene.js';
 import { PitchScene } from '../render/PitchScene.js';
 import { PoachScene } from '../render/PoachScene.js';
 import { Minimap } from '../render/minimap.js';
-import { Hud, money } from '../render/hud.js';
+import { Hud, money, readyText } from '../render/hud.js';
 import { Chat } from '../render/chat.js';
 import { UI, employeeName } from '../render/ui.js';
 import { Screens } from '../render/screens.js';
@@ -53,7 +53,7 @@ class App {
     const move = this.net.move.bind(this.net);
     this.net.move = (seq, dx, dy) => { this.moveAt = { seq, at: performance.now() }; move(seq, dx, dy); };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
-    this.miniEl = document.getElementById('mini'); this.promptEl = document.getElementById('prompt');
+    this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.promptEl = document.getElementById('prompt');
     this.pad = new HypePad(this, lookFromName);
     this.reset();
     this.wire();
@@ -72,10 +72,10 @@ class App {
     this.emotes.addEventListener('emote', e => { const i = MEMES.findIndex(m => m.id === e.detail.meme); if (i >= 0) this.net.emote(i); });
     this.applySettings(this.screens.settingsNow);
     setInterval(() => {                                    // HQ cash ready counts up on screen: text only, no messages, no rebuild
-      const el = this.hud.isOpen && this.hud.tab === 'hq' && this.hqStats?.incomePerMin && document.querySelector('.hc [data-ready]');
+      const st = this.hqStats, el = this.hud.isOpen && this.hud.tab === 'hq' && (st?.incomePerMin || st?.energyPerHour) && document.querySelector('.hc [data-ready]');
       if (!el) return;
-      const ready = this.readyNow() * 1000; el.textContent = `ready ${money(ready)}`;
-      const b = document.querySelector('.hc [data-collect]'); if (b) b.disabled = !(ready > 0);
+      const ready = this.readyNow() * 1000, energy = this.energyReadyNow(); el.textContent = readyText(ready, energy, st.energyPerHour);
+      const b = document.querySelector('.hc [data-collect]'); if (b) b.disabled = !(ready > 0 || energy > 0);
     }, 1000);
     this.game.events.on('step', () => this.frame());
     // a click on an overlay (a panel, the map, a meme) must not also reach the world underneath
@@ -125,15 +125,18 @@ class App {
   }
 
   async lost(reason) {
+    if (this.lostShown) return;                        // the frame loop and the socket can both report it: one modal
+    this.lostShown = true;
     this.minigame && this.closeAllGames();
     this.gameUi(false);
     await this.screens.disconnected(reason);
+    this.lostShown = false;
     this.reset();
     this.connect(this.pendingName);
   }
 
   gameUi(on) {
-    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
+    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.pingEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
     if (!on) { this.hud.close(); this.promptEl.style.display = 'none'; }
   }
 
@@ -275,6 +278,22 @@ class App {
     return Math.min(Math.max(cap, h.cashReady), h.cashReady + Math.floor(rate * (performance.now() - h.at) / 60000));
   }
 
+  /** The ping under the minimap: the round trip of our own moves (no extra messages), red and flashing when it's high. */
+  showPing(sinceTick) {
+    const el = this.pingEl; if (!el) return;
+    const ms = Math.round(this.rtt), stalled = sinceTick > 1500;
+    const [text, cls] = stalled ? ['SERVER NOT ANSWERING', 'bad'] : !ms ? ['PING --', ''] : ms >= 300 ? [`HIGH PING ${ms} ms`, 'bad'] : [`PING ${ms} ms`, ms >= 150 ? 'warn' : ''];
+    if (el.textContent !== text) el.textContent = text;
+    if (el.className !== cls) el.className = cls;
+  }
+
+  /** HQ energy ready now, counted up the same way (energy per hour, the same cap in minutes). */
+  energyReadyNow() {
+    const h = this.hqStats; if (!h) return 0;
+    const rate = h.energyPerHour || 0, cap = Math.floor(rate * this.cfg.shop.accrue_cap_minutes / 60);
+    return Math.min(Math.max(cap, h.energyReady), h.energyReady + Math.floor(rate * (performance.now() - h.at) / 3600000));
+  }
+
   /** Your own card: energy now, how fast it refills, and desks. */
   /** Free pieces of an item: the most any room up to yours gave (they stay yours as you rank up). */
   freeOf(item) { return Math.max(0, ...item.free.slice(0, (this.co.rank || 0) + 1)); }
@@ -300,7 +319,7 @@ class App {
       ...sh.items.map((it, i) => ({ it, i, n: own.furniture[i] || 0 })).filter(x => x.n && this.hqCat?.items[x.it.id]).map(({ it, i, n }) => ({ id: `f:${i}`, name: this.hqCat.items[it.id].name,
         desc: fx(it.effects || {}) || 'Decoration', img: this.thumbs?.[it.id], kind: 'furniture', count: n, placed: (this.myHq || []).filter(e => e[0] === i).length }))];
     this.hud.set({ wallet: { name: this.me.name || 'You', cash: this.co.cash * 1000, rp: this.co.rp, rank: this.co.rank || 0, ranks: this.ranks }, profile: this.myProfile(), shop,
-      inventory: { items, slots: 4 }, company: { income_per_min: (st.incomePerMin || 0) * 1000, accrued: this.readyNow() * 1000, ...this.teamHud() } });
+      inventory: { items, slots: 4 }, company: { income_per_min: (st.incomePerMin || 0) * 1000, accrued: this.readyNow() * 1000, energy_per_hour: st.energyPerHour || 0, energy_ready: this.energyReadyNow(), ...this.teamHud() } });
   }
 
   // ------------------------------------------------------------ profiles, inspect, duels
@@ -470,6 +489,7 @@ class App {
       return;
     }
     if (now - this.tickAt > 5000) { this.net.close(); this.lost('The city stopped answering. The server may have restarted.'); return; }
+    if (now - (this.pingShownAt || 0) > 500) { this.pingShownAt = now; this.showPing(now - this.tickAt); }
     const k = 1 - Math.exp(-dt * 14), me = this.me;
     if (this.ride) { this.autopilot(); const at = this.ride && rideState(this.ride, this.clock()).rider; if (at) { me.rx = at.x; me.ry = at.y; } }
     else { this.steer(); this.predict(dt); }
