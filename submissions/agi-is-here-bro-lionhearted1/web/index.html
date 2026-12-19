@@ -23,11 +23,11 @@
   #maptag{position:fixed;right:16px;top:222px;z-index:20;font:bold 11px monospace;padding:3px 8px;border-radius:4px;border:1px solid #ffd54a;background:rgba(0,0,0,.7);color:#ffd54a;cursor:pointer}
   #maptag:hover{background:#ffd54a;color:#222}
   #maptag.full{top:12px;right:12px;z-index:41;font-size:13px;padding:6px 12px}
-  #ping{position:fixed;right:10px;top:256px;z-index:19;font:bold 11px monospace;padding:2px 7px;border-radius:4px;background:rgba(0,0,0,.55);color:#7dff8a;pointer-events:none;white-space:nowrap}
+  #ping{position:fixed;right:256px;top:10px;z-index:19;font:bold 11px monospace;padding:2px 7px;border-radius:4px;background:rgba(0,0,0,.55);color:#7dff8a;pointer-events:none;white-space:nowrap}
   #ping.warn{color:#ffd54a}
   #ping.bad{color:#fff;background:#d33;animation:pingflash .8s steps(2) infinite}
   @keyframes pingflash{50%{background:rgba(0,0,0,.55);color:#ff6b6b}}
-  @media (max-width:640px){#mini{width:120px;height:120px}#ping{top:136px}#maptag:not(.full){top:104px;right:14px;font-size:9px;padding:2px 5px}}
+  @media (max-width:640px){#mini{width:120px;height:120px}#ping{right:136px;top:10px}#maptag:not(.full){top:104px;right:14px;font-size:9px;padding:2px 5px}}
 </style>
 </head>
 <body>
