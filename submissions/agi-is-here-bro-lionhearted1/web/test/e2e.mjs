@@ -6,7 +6,7 @@ import { duelLp } from '../game/duellp.js';
 import { pitchPhysics, poachParams, PitchSim, PoachSim, KEY_PITCH, KEY_LEFT, KEY_RIGHT } from '../game/sims.js';
 
 globalThis.location = { protocol: 'http:', host: (process.argv[2] || 'ws://127.0.0.1:8090/ws').replace(/^ws:\/\//, '').replace(/\/ws$/, '') };
-const { Net, TOPIC, TIRED } = await import('../game/net.js');
+const { Net, BY, TIRED } = await import('../game/net.js');
 const { quote, BUY, SELL } = await import('../game/scam.js');
 const cfg = JSON.parse(readFileSync(new URL('../../data/ceo.json', import.meta.url)));
 const cityRows = readFileSync(new URL('../../data/city.txt', import.meta.url), 'utf8').split('\n');
@@ -19,7 +19,7 @@ const check = (ok, what, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  
 class Client {
   constructor(name) {
     this.net = new Net(); this.box = []; this.waiters = []; this.seq = 0;
-    for (const t of ['welcome', 'tickEnd', 'company', 'chat', 'gameStart', 'gameResult', 'gameReject', 'duelOffer', 'duelStart', 'duelOpp', 'duelEnd', 'duelDeclined', 'duelTerms', 'inspectCard', 'hotspot', 'reject', 'market', 'candles', 'fills', 'trade', 'board', 'energy'])
+    for (const t of ['welcome', 'tickEnd', 'company', 'chat', 'gameStart', 'gameResult', 'gameReject', 'duelOffer', 'duelStart', 'duelOpp', 'duelEnd', 'duelDeclined', 'duelTerms', 'inspectCard', 'hotspot', 'reject', 'market', 'candles', 'fills', 'ticker', 'trade', 'board', 'energy'])
       this.net.addEventListener(t, e => this.got(t, e.detail));
     this.net.connect(name);
   }
@@ -188,14 +188,15 @@ b.net.duelAnswer(offer2.from, false, 0);
 const no = await a.wait('duelDeclined');
 check(no.reason === 5, 'a declined challenge is reported');
 
-// HypePad: $SCAM trades, pushes only to subscribers, the TOP board, energy
+// HypePad: request/reply (C_CANDLES, C_BOARD), the 1 Hz ticker to everyone, $SCAM trades, energy
 {
   const drain = (c, t) => { const n = c.box.filter(x => x.t === t).length; c.box = c.box.filter(x => x.t !== t); return n; };
-  for (const c of [a, b]) for (const t of ['market', 'candles', 'fills', 'board']) drain(c, t);
-  b.net.sub(TOPIC.MARKET, 0);
+  for (const c of [a, b]) for (const t of ['market', 'candles', 'fills', 'board', 'ticker']) drain(c, t);
+  b.net.candles(0);
   const m0 = await b.wait('market'), pieces = [];
   for (;;) { const k = await b.wait('candles'); pieces.push(k); if (k.flags & 2) break; }
-  check(pieces[0].flags & 1 && pieces.every(k => k.candles.length <= 28), 'a market subscriber gets the candle history in pieces', `${pieces.length} pieces`);
+  check(pieces[0].flags & 1 && pieces.every(k => k.candles.length <= 28), 'a candles request gets the pool and the history in pieces', `${pieces.length} pieces`);
+  check(drain(a, 'market') + drain(a, 'candles') === 0, 'the history goes to the asker only');
   const pool = { cash: m0.poolCash, tokens: m0.poolTokens, feeBps: m0.feeBps, maxMoveBps: m0.maxMoveBps };
   const co = a.co.cash;
   if (co >= 2) {
@@ -206,9 +207,11 @@ check(no.reason === 5, 'a declined challenge is reported');
     a.net.trade(2, BUY, 1, 0);
     const t2 = await a.wait('trade');
     check(t2.req === 2 && t2.status === 1, 'a second trade inside the cooldown is refused', `status ${t2.status}`);
-    const f = await b.wait('fills', d => d.fills.some(x => x.side === BUY), 3000).catch(() => null);
-    check(!!f, 'the subscriber sees the fill');
     await sleep(1100);
+    drain(b, 'fills');
+    b.net.candles(0);
+    const f = await b.wait('fills', d => d.fills.some(x => x.side === BUY), 3000).catch(() => null);
+    check(!!f, 'the next history request shows the fill');
     a.net.trade(3, SELL, t1.tokens, 0);
     const t3 = await a.wait('trade');
     check(t3.status === 0 && t3.tokens === 0n && t3.amountOut <= 2, 'selling it all back never makes a profit', `got $${t3.amountOut}K back`);
@@ -217,29 +220,28 @@ check(no.reason === 5, 'a declined challenge is reported');
     const t1 = await a.wait('trade');
     check(t1.status === 3, 'a buy without the cash is refused');
   }
-  check(drain(a, 'market') + drain(a, 'candles') + drain(a, 'fills') === 0, 'no market pushes to a player who is not subscribed');
-  drain(b, 'market');
+  drain(b, 'ticker');
   await sleep(3000);
-  const pushes = drain(b, 'market');
-  check(pushes <= 4, 'market pushes stay at about one a second', `${pushes} in 3 s`);
-  b.net.unsub(TOPIC.MARKET);
-  await sleep(300); drain(b, 'market'); drain(b, 'candles'); drain(b, 'fills');
-  await sleep(1500);
-  check(drain(b, 'market') === 0, 'unsubscribing stops the pushes');
+  const ticks = drain(b, 'ticker');
+  check(ticks >= 2 && ticks <= 4, 'every player gets the price ticker about once a second', `${ticks} in 3 s`);
 
-  b.net.sub(TOPIC.BOARD, 0);
+  b.net.board(BY.lp);
   const bd = await b.wait('board');
   const sorted = bd.top.every((r, i) => !i || bd.top[i - 1].rp >= r.rp);
   check(bd.online >= 3 && bd.me.id === b.me.id && bd.pos >= 1 && sorted, 'the TOP board ranks online players and shows your row', `${bd.top.length} rows, you #${bd.pos}`);
-  b.net.unsub();
 
   a.net.chat('/energy 0');
   await a.wait('energy', d => d.value === 0);
-  const o = near(a, 0).sort((p, q) => Math.hypot(p.x - a.pos.x, p.y - a.pos.y) - Math.hypot(q.x - a.pos.x, q.y - a.pos.y))[0];
-  await a.walkTo(o.x, o.y, 20);
-  a.net.claim(near(a, 0).sort((p, q) => Math.hypot(p.x - a.pos.x, p.y - a.pos.y) - Math.hypot(q.x - a.pos.x, q.y - a.pos.y))[0].id);
-  const tired = await a.wait(['gameReject', 'gameStart']);
-  check(tired.t === 'gameReject' && tired.d.reason === TIRED, 'a pitch without the energy is refused as tired', tired.t);
+  let tired;
+  for (let k = 0; k < 3; k++) {   // a spot can be taken or out of reach by the time we arrive: try the next one
+    const byDist = () => near(a, 0).sort((p, q) => Math.hypot(p.x - a.pos.x, p.y - a.pos.y) - Math.hypot(q.x - a.pos.x, q.y - a.pos.y));
+    const o = byDist()[0];
+    await a.walkTo(o.x, o.y, 20);
+    a.net.claim(byDist()[0].id);
+    tired = await a.wait(['gameReject', 'gameStart']);
+    if (tired.t !== 'gameReject' || tired.d.reason === TIRED) break;
+  }
+  check(tired.t === 'gameReject' && tired.d.reason === TIRED, 'a pitch without the energy is refused as tired', `${tired.t} ${tired.d.reason ?? ''}`);
 }
 
 for (const c of [a, b, bad]) c.net.close();
