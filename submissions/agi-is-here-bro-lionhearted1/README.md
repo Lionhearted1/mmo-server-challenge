@@ -60,4 +60,4 @@ Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pac
 
 ## Licence
 
-The code and our own assets are MIT (`LICENSE`). Third-party assets keep their own licences, listed in `web/assets/CREDITS.md`. The crowd sound clips and the meme images are not covered by the MIT licence; see `LICENSE` and the credits.
+The code and our own assets, including the hand-drawn meme emotes, are MIT (`LICENSE`). Third-party assets (the art packs, the libraries, the poach music and the crowd sounds) keep their own licences, listed in `web/assets/CREDITS.md`.
