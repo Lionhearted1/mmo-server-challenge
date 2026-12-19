@@ -1,7 +1,7 @@
 //! Company state, opportunities, the replayed minigames, typing duels, chat and inspect.
 
 use super::*;
-use tide::ceo::{opportunity, split_opp_id, Effects, OPP_PITCH, OPP_POACH};
+use tide::ceo::{opportunity, split_opp_id, DuelRewards, Effects, OPP_PITCH, OPP_POACH};
 use tide::city::city;
 use tide::energy::Energy;
 use tide::games::{replay_pitch, replay_poach};
@@ -24,6 +24,15 @@ const STAFF_GAP: u32 = 2;
 const RIDE_REPEAT: u32 = 40;
 /// a ride whose end never arrives stops being repeated after this (10 minutes)
 const RIDE_CAP: u32 = 12_000;
+
+/// LP (winner's gain, loser's loss) for a duel. The gain is capped so the loss never exceeds the
+/// loser's LP: beating a player at 0 LP pays nothing, so duels can't mint LP.
+fn duel_lp(wrp: u32, lrp: u32, r: &DuelRewards) -> (i32, i32) {
+    let (wrp, lrp, pct) = (wrp as i64, lrp as i64, r.loss_pct as i64);
+    let gain = (r.base as i64 + (lrp - wrp) / r.lp_per_point as i64).clamp(r.min as i64, r.max as i64);
+    let gain = if pct > 0 { gain.min((100 * (lrp + 1) - 1) / pct) } else { gain };
+    (gain as i32, (gain * pct / 100) as i32)
+}
 const TICKS_PER_MIN: u64 = 60 * TICK_HZ as u64;
 const TICKS_PER_HOUR: u64 = 60 * TICKS_PER_MIN;
 const HQ_VISIT_GAP: u32 = 10;
@@ -767,10 +776,10 @@ impl World {
         let elapsed = self.tick.saturating_sub(m.start);
         let mut delta = [0i32; 2];
         if let Some(w) = winner {
-            let (wrp, lrp) = (self.co(m.slots[w]).rp as i32, self.co(m.slots[1 - w]).rp as i32);
-            let gain = (r.base + (lrp - wrp) / r.lp_per_point).clamp(r.min, r.max);
+            let (wrp, lrp) = (self.co(m.slots[w]).rp, self.co(m.slots[1 - w]).rp);
+            let (gain, loss) = duel_lp(wrp, lrp, r);
             delta[w] = gain;
-            delta[1 - w] = -(gain * r.loss_pct / 100);
+            delta[1 - w] = -loss;
         }
         let tick = self.tick;
         let mut cash = [0i64; 2];
@@ -1252,6 +1261,26 @@ mod tests {
             w.add_player(i as u32 + 1, peer, n);
         }
         w
+    }
+
+    #[test]
+    fn beating_a_player_at_zero_lp_pays_no_lp() {
+        let r = &ceo().rewards.duel;
+        assert_eq!(duel_lp(900, 0, r), (0, 0));
+        assert_eq!(duel_lp(0, 0, r), (0, 0));
+        let mut r = r.clone();
+        (r.base, r.lp_per_point, r.min, r.max) = (25, 100, 10, 60);
+        for (pct, lrp, want) in [(100, 0, (0, 0)), (100, 5, (5, 5)), (100, 9, (9, 9)), (50, 0, (1, 0)), (50, 5, (11, 5)), (0, 0, (16, 0))] {
+            r.loss_pct = pct;
+            assert_eq!(duel_lp(900, lrp, &r), want, "pct {pct} lrp {lrp}");
+        }
+        for lrp in [0u32, 1, 5, 9, 10, 100, 4500, u32::MAX] {
+            for pct in [0, 50, 100] {
+                r.loss_pct = pct;
+                let (gain, loss) = duel_lp(0, lrp, &r);
+                assert!(gain >= 0 && loss >= 0 && loss as i64 <= lrp as i64, "lrp {lrp} pct {pct}");
+            }
+        }
     }
 
     #[test]
