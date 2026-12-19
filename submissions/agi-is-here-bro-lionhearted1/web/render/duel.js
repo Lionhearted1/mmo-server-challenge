@@ -105,7 +105,7 @@ export class DuelUI extends EventTarget {
   constructor({ game }) {
     super(); this.game = game; const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     this.el = document.createElement('div'); this.el.className = 'du'; this.el.style.display = 'none';
-    this.el.innerHTML = `<div class="du-txt"></div><div class="du-stats"><span>WPM <b class="w">0</b></span><span>ACC <b class="a">100%</b></span><span>TIME <b class="t">0.0s</b></span><span class="du-lp"></span><button class="du-help" title="How to play" aria-label="How to play">?</button></div><input class="du-in" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+    this.el.innerHTML = `<div class="du-txt"></div><div class="du-hint" style="visibility:hidden;color:#ff706d;font:16px KenneyMini;text-align:center;margin-top:4px">TYPO! PRESS BACKSPACE TO FIX THE RED LETTER</div><div class="du-stats"><span>WPM <b class="w">0</b></span><span>ACC <b class="a">100%</b></span><span>TIME <b class="t">0.0s</b></span><span class="du-lp"></span><button class="du-help" title="How to play" aria-label="How to play">?</button></div><input class="du-in" autocomplete="off" autocapitalize="off" spellcheck="false">`;
     document.body.appendChild(this.el); this.txt = this.el.querySelector('.du-txt'); this.inp = this.el.querySelector('.du-in');
     this.el.addEventListener('mousedown', e => { e.preventDefault(); this.inp.focus(); });
     this.inp.addEventListener('keydown', e => e.stopPropagation()); this.inp.addEventListener('keyup', e => e.stopPropagation());
@@ -116,6 +116,7 @@ export class DuelUI extends EventTarget {
   get isTyping() { return this.el.style.display !== 'none'; }
   start({ me, opp, text: passage, lp = null }) {
     this.el.querySelector('.du-lp').innerHTML = lp && (lp.win || lp.lose) ? `AT STAKE <b style="color:#63c74d">+${lp.win}</b> / <b style="color:#ff706d">-${lp.lose}</b> LP` : '';
+    this.el.querySelector('.du-hint').style.visibility = 'hidden';
     this.text = passage; this.typed = ''; this.errors = 0; this.keys = 0; this.t0 = 0; this.oppChars = 0; this.oppWpm = 0; this.finished = false; this.streak = 0;
     if (!this.game.scene.getScene('DuelScene')) this.game.scene.add('DuelScene', DuelScene);
     this.game.scene.start('DuelScene', { racers: [me, opp] }); this.el.style.display = ''; this.inp.value = ''; this.render(); this.inp.disabled = true;
@@ -127,10 +128,14 @@ export class DuelUI extends EventTarget {
   correctPrefix() { let i = 0; while (i < this.typed.length && this.typed[i] === this.text[i]) i++; return i; }
   onType() {
     if (!this.t0 || this.finished) { this.inp.value = this.typed; return; }
-    const v = this.inp.value.slice(0, this.text.length), grew = v.length > this.typed.length;
+    let v = this.inp.value.slice(0, this.text.length);
+    const bad = [...v].findIndex((c, k) => c !== this.text[k]);
+    if (bad >= 0 && v.length > bad + 1) { v = v.slice(0, bad + 1); this.inp.value = v; }   // no typing past a mistake: fix it first
+    const grew = v.length > this.typed.length;
     if (grew) for (let k = this.typed.length; k < v.length; k++) {       // every new character counts (fast typing, paste)
       this.keys++; if (v[k] !== this.text[k]) { this.errors++; this.streak = 0; if (this.errors % 3 === 0) this.scene?.react('oof', 500); } else if (++this.streak % 40 === 0) this.scene?.react('cheer'); }
     this.typed = v; this.render(); this.push();
+    this.el.querySelector('.du-hint').style.visibility = bad >= 0 ? 'visible' : 'hidden';
     if (this.typed === this.text) this.end(0);
   }
   wpm() { const min = Math.max(1 / 60, (performance.now() - this.t0) / 60000); return Math.round(this.correctPrefix() / 5 / min); }
