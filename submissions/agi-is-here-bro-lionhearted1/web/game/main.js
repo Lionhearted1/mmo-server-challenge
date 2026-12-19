@@ -48,6 +48,10 @@ class App {
     this.chat = new Chat({ base: 'assets/', maxBytes: this.cfg.chat.max_bytes, cooldownMs: this.cfg.chat.cooldown_ticks * TICK_MS });
     this.hud.attachChat(this.chat);
     this.net = new Net();
+    // round trip from a MOVE to the tick that acknowledges it: how far ahead of the server our own prediction may run
+    this.rtt = 0; this.moveAt = null;
+    const move = this.net.move.bind(this.net);
+    this.net.move = (seq, dx, dy) => { this.moveAt = { seq, at: performance.now() }; move(seq, dx, dy); };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
     this.miniEl = document.getElementById('mini'); this.promptEl = document.getElementById('prompt');
     this.pad = new HypePad(this, lookFromName);
@@ -162,7 +166,11 @@ class App {
     });
     on('leave', l => l.ids.forEach(id => this.ents.delete(id)));
     on('info', i => { const e = this.ents.get(i.id); if (e) e.name = i.name; else this.ents.set(i.id, { id: i.id, x: 0, y: 0, rx: NaN, ry: NaN, flags: 0, name: i.name }); });
-    on('tickEnd', t => { this.setTick(t.tick); Object.assign(this.me, { x: t.x, y: t.y, flags: t.flags, ack: t.seq, ackAt: performance.now() }); });
+    on('tickEnd', t => {
+      this.setTick(t.tick); Object.assign(this.me, { x: t.x, y: t.y, flags: t.flags, ack: t.seq, ackAt: performance.now() });
+      const m = this.moveAt;
+      if (m && t.seq === m.seq) { const sample = performance.now() - m.at; this.rtt = this.rtt ? this.rtt * 0.8 + sample * 0.2 : sample; this.moveAt = null; }
+    });
     on('hotspot', h => { const moved = this.hot && (this.hot.x !== h.x || this.hot.y !== h.y); this.hot = h; if (moved) this.chat.push({ kind: 'system', text: 'Demo Day moved! Check the map (M).' }); });
     on('result', r => this.ui.toast(`Cold email: ${COLD_EMAIL[r.outcome] || 'sent.'}`, r.outcome >= 3 ? 'gold' : 'info'));
     on('reject', r => {
@@ -777,7 +785,9 @@ class App {
     if (!dx && !dy) return;
     const acked = me.ack === this.moveSeq;
     const since = acked ? Math.min(0.1, (performance.now() - me.ackAt) / 1000) : 0;
-    const ahead = -(ex * dx + ey * dy) - SPEED * since;
+    // the server shows where we were one round trip ago: lead it by that much (capped), not just by the last tick
+    const lead = Math.min(0.3, this.rtt / 1000);
+    const ahead = -(ex * dx + ey * dy) - SPEED * (since + lead);
     const pace = Math.min(1.6, Math.max(0, 1 - ahead / 16));
     me.rx += dx * SPEED * dt * pace; me.ry += dy * SPEED * dt * pace;
     const k = 1 - Math.exp(-dt * 10);
