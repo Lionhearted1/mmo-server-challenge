@@ -12,10 +12,10 @@ Built on the challenge's core protocol, forking the Tidepool reference server (R
 - **Poach:** raid a rival office and bonk workers onto your payroll with the cubicle keys (Q W E / A S D / Z X C). Don't bonk HR: that's a lawsuit.
 - **Duel:** invite a nearby founder, both of you confirm the stakes, then race to type the passage. The winner takes both stakes.
 - **HQ:** buy furniture and seat your staff; producers and staff earn while you're away, so collect from the HQ tab.
-- **Rides:** rent a car (avenues only) or an aircraft to move faster. Renting unlocks that terrain layer for you; it never unlocks for anyone else.
+- **Rides:** rent a car (avenues only) or an aircraft. Rides move at walking pace; they are for style and routes, not speed: an aircraft can cross the fly-only blocks. Renting unlocks that terrain layer for you; it never unlocks for anyone else.
 - **Emotes and memes:** keys 1-9 and 0.
 
-Rank comes from LP; cash buys furniture, staff, rides and consumables. Every number is in `data/ceo.json`. Progress lasts for the session only.
+Rank comes from LP; cash buys furniture, staff, rides and consumables. Most numbers are in `data/ceo.json`. There are no accounts or saves: progress lives in server memory for your session only, and reconnecting starts you fresh. The browser remembers only your name and settings.
 
 ## Stack
 
@@ -46,7 +46,7 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 - **Direct packing and GSO.** Records are written straight into the final datagrams, and up to 46 datagrams leave per UDP GSO send (46 x 1,400 B fits in 64 KB), 16 clients per `sendmmsg`.
 - **Work split.** Each of the 16 sockets' clients is cut into 16 chunks for the fan-out threads, so the work balances out without pinning.
 - **Receive side.** 2 receive threads sweep the 16 ports, sleeping 2 ms between sweeps, instead of one thread per port.
-- **Lean game traffic.** Game features ride on replies to player actions. The only automatic message is a small `$SCAM` ticker (27 bytes per player per second, staggered), sent to every player, bots included.
+- **Lean game traffic.** Game features ride on replies to player actions. The server sends two kinds of message on its own, both through the same code path for bots and humans: a small `$SCAM` ticker (27 bytes per player per second, staggered) to every player, and a ride start, re-sent to nearby players every 40 ticks (2 s) while the ride lasts, so players who walk up later see it.
 
 Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort`.
 

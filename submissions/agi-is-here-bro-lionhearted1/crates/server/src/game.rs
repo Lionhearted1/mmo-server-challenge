@@ -210,7 +210,6 @@ pub struct World {
     hist_y: [Vec<f32>; 5],
     /// `--fan history`: (tick, slot, id) of players removed in the last 5 ticks
     retired: Vec<(u32, u32, u32)>,
-    /// an operator's game event (x, y, ends at tick): Demo Day rewards inside it
     /// ids of players whose ride is still being repeated to nearby players
     riders: Vec<u32>,
     /// last tick's fan-out worker busy time (max, mean, min) in ns

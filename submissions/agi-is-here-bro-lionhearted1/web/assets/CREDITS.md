@@ -26,4 +26,4 @@ buildings are composed from pack tiles into whole footprints; glass, stone and d
 darker tree crowns are palette recolours of pack tiles (only the packs' own colours are used). The fountain, statue,
 tents, booths, stage, solar panels, chillers and barriers are drawn by that script in the same palette (ours, MIT).
 Ground details (curbs, lane dashes, crosswalks, water, bridges) are painted in code from the same colours.
-Characters are single-frame; walking is a code hop (no frames). Rank outfits are not drawn yet.
+Characters walk with the sheets' frames; the rank outfits are the recoloured clothes described above.

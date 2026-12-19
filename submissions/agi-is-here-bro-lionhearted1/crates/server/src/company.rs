@@ -452,7 +452,6 @@ impl World {
         let tick = self.tick;
         let co = self.co(slot);
         let Some(mut game) = co.game.take_if(|g| g.id == id) else {
-            eprintln!("finish refused: player {} game {id}: not running (expired, or already finished)", self.ids[slot]);
             return self.game_reject(slot, G_EXPIRED);
         };
         let mut inputs = std::mem::take(&mut game.inputs);
@@ -468,9 +467,6 @@ impl World {
             self.settle_poach(slot, &game, inputs, end_step)
         };
         if result.is_none() {
-            let elapsed = tick.wrapping_sub(game.start);
-            eprintln!("finish refused: player {} game {id} kind {}: end_step {end_step}, {} inputs, {elapsed} ticks since start ({})",
-                self.ids[slot], game.kind, inputs.len(), if plausible { "inputs did not replay" } else { "faster than real time" });
             self.game_reject(slot, G_BAD_INPUT);
         }
         self.send_company(slot);
@@ -597,9 +593,6 @@ impl World {
         let Some((_, _, theirs)) = invited.filter(|_| offered) else {
             return self.decline(slot, from, G_EXPIRED);
         };
-        if false {
-            return self.decline(slot, from, G_EXPIRED);
-        }
         self.co(f).invited = None;
         if !accept {
             return self.decline(f, me, G_DECLINED);
@@ -786,7 +779,8 @@ impl World {
         match winner {
             Some(w) => {
                 let pot = m.stakes[0].saturating_add(m.stakes[1]);
-                let extra = self.co(m.slots[w]).mint(pot.saturating_mul(m.mult.saturating_sub(1) as u64), tick);
+                // a forfeit pays only the pot: otherwise two friends at Demo Day could bet, quit and mint cash
+                let extra = if reason == END_FORFEIT { 0 } else { self.co(m.slots[w]).mint(pot.saturating_mul(m.mult.saturating_sub(1) as u64), tick) };
                 let paid = pot.saturating_add(extra);
                 self.co(m.slots[w]).add_cash(paid);
                 cash[w] = paid as i64 - m.stakes[w] as i64;
@@ -1396,6 +1390,16 @@ mod tests {
         let before = (w.co(0).cash, w.co(1).cash);
         w.end_duel(idx, None, END_TIMEOUT);
         assert_eq!((w.co(0).cash, w.co(1).cash), (before.0 + 20, before.1 + 5), "a draw refunds");
+
+        w.on_duel_invite(0, b, 20);
+        w.on_duel_answer(1, a, true, 20);
+        w.on_duel_confirm(0, true);
+        w.on_duel_confirm(1, true);
+        let idx = w.co(0).duel.unwrap();
+        w.duels[idx].as_mut().unwrap().mult = 3;
+        let before = (w.co(0).cash, w.co(1).cash);
+        w.on_duel_quit(1);
+        assert_eq!((w.co(0).cash, w.co(1).cash), (before.0 + 40, before.1), "a forfeit at Demo Day pays the pot only: no minted cash");
     }
 
     #[test]
