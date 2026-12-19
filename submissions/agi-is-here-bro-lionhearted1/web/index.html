@@ -20,16 +20,20 @@
   .mg-touch button.hold{min-width:150px;background:#479f4a}
   .mg-touch button:active{transform:translateY(2px);box-shadow:none}
   @media (hover:hover) and (pointer:fine){.mg-touch{opacity:.55}}
+  #maptag{position:fixed;right:16px;top:222px;z-index:20;font:bold 11px monospace;padding:3px 8px;border-radius:4px;border:1px solid #ffd54a;background:rgba(0,0,0,.7);color:#ffd54a;cursor:pointer}
+  #maptag:hover{background:#ffd54a;color:#222}
+  #maptag.full{top:12px;right:12px;z-index:41;font-size:13px;padding:6px 12px}
   #ping{position:fixed;right:10px;top:256px;z-index:19;font:bold 11px monospace;padding:2px 7px;border-radius:4px;background:rgba(0,0,0,.55);color:#7dff8a;pointer-events:none;white-space:nowrap}
   #ping.warn{color:#ffd54a}
   #ping.bad{color:#fff;background:#d33;animation:pingflash .8s steps(2) infinite}
   @keyframes pingflash{50%{background:rgba(0,0,0,.55);color:#ff6b6b}}
-  @media (max-width:640px){#mini{width:120px;height:120px}#ping{top:136px}}
+  @media (max-width:640px){#mini{width:120px;height:120px}#ping{top:136px}#maptag:not(.full){top:104px;right:14px;font-size:9px;padding:2px 5px}}
 </style>
 </head>
 <body>
 <div id="game"></div>
 <canvas id="mini" width="240" height="240" title="M: full map"></canvas>
+<button id="maptag" title="Open the city map (M)">OPEN MAP (M)</button>
 <div id="ping" title="Round trip to the server, measured from your own moves">PING --</div>
 <div id="prompt" style="display:none"></div>
 <div id="err"></div>
