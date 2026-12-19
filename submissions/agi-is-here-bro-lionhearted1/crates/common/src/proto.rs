@@ -3,8 +3,8 @@
 //! Strings are `u8 len` + UTF-8.
 //!
 //! Opcodes below 0xA0 are the core contract every entry speaks
-//! (docs/CORE.md). 0xA0..=0xFF are extensions: here, Tidepool's fishing game
-//! (docs/PROTOCOL.md). The bots only speak the core.
+//! (docs/CORE.md). 0xA0..=0xFF are extensions: here, AGI is here, bro's own
+//! messages. The bots only speak the core.
 
 pub const MAX_PACKET: usize = 65535;
 

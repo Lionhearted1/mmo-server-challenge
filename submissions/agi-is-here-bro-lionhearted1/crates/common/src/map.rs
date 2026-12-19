@@ -17,8 +17,8 @@
 //!                in (default: the free layers; must be free layers).
 //! The bots are new players: they only ever use free layers.
 //!
-//! What a layer *means* is the game's business (Tidepool: 0 = on foot,
-//! 1 = skiff, 2 = bay boat, 3 = offshore boat). The core only fixes how they
+//! What a layer *means* is the game's business (ours: 0 = on foot,
+//! 1 = driving on the avenues, 2 = flying). The core only fixes how they
 //! move: `core::step_terrain`.
 //!
 //! Because terrain decides where crowds can stand, it is a lever on crowd

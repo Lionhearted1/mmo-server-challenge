@@ -1,5 +1,5 @@
 //! splitmix64: the specified PRNG for anything the bot must be able to
-//! reproduce (Big Frenzy positions). Also fine as a fast general RNG.
+//! reproduce (the core hotspot path). Also used as the game's general RNG.
 
 #[derive(Clone, Debug)]
 pub struct SplitMix64(pub u64);
