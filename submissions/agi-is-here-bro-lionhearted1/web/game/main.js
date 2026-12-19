@@ -53,7 +53,7 @@ class App {
     const move = this.net.move.bind(this.net);
     this.net.move = (seq, dx, dy) => { this.moveAt = { seq, at: performance.now() }; move(seq, dx, dy); };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
-    this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.promptEl = document.getElementById('prompt');
+    this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.mapTag = document.getElementById('maptag'); this.promptEl = document.getElementById('prompt');
     this.pad = new HypePad(this, lookFromName);
     this.reset();
     this.wire();
@@ -136,11 +136,11 @@ class App {
   }
 
   gameUi(on) {
-    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.pingEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
+    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.mapTag, this.pingEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
     if (!on) { this.hud.close(); this.promptEl.style.display = 'none'; }
   }
 
-  applySettings(s) { this.city?.setGrade?.(s.grade); this.city?.setBubbles?.(s.bubbles); this.miniEl.style.visibility = s.minimap ? '' : 'hidden'; }
+  applySettings(s) { this.city?.setGrade?.(s.grade); this.city?.setBubbles?.(s.bubbles); this.miniEl.style.visibility = this.mapTag.style.visibility = s.minimap ? '' : 'hidden'; }
 
   // ------------------------------------------------------------ messages
 
@@ -248,6 +248,7 @@ class App {
     this.hud.addEventListener('view', e => { if (e.detail.tab === 'hq') this.net.hqCollect(false); });
     this.screens.addEventListener('settings', e => this.applySettings(e.detail));
     this.miniEl.addEventListener('click', () => this.toggleMap());
+    this.mapTag.addEventListener('click', e => { e.currentTarget.blur(); this.toggleMap(); });
 
     addEventListener('keydown', e => this.keyDown(e));
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -443,7 +444,8 @@ class App {
     if (await this.screens.menu() === 'leave') { this.onTitle = true; this.net.close(); this.reset(); this.title(); }
   }
 
-  toggleMap() { this.full = !this.full; this.miniEl.classList.toggle('full', this.full); this.miniEl.width = this.full ? Math.min(innerWidth, innerHeight) : 240; this.miniEl.height = this.miniEl.width; }
+  toggleMap() { this.full = !this.full; this.miniEl.classList.toggle('full', this.full); this.miniEl.width = this.full ? Math.min(innerWidth, innerHeight) : 240; this.miniEl.height = this.miniEl.width;
+    this.mapTag.classList.toggle('full', this.full); this.mapTag.textContent = this.full ? 'CLOSE MAP (M)' : 'OPEN MAP (M)'; }
 
   stop() { if (this.sentDir[0] || this.sentDir[1]) { this.sentDir = [0, 0]; this.net.move(++this.moveSeq, 0, 0); } }
 
