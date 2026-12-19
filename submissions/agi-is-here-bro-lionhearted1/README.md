@@ -50,7 +50,7 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 
 Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort`.
 
-**Measured** on a Ryzen 9 4900H laptop under WSL2 (the server on 4 cores / 8 threads, the bots on the rest), 5-minute holds with the official bot: **12,500 players pass** (p99 tick jitter about 40-70 ms). The official score is pending.
+**Measured** on a Ryzen 9 4900H laptop under WSL2 (the server on 4 cores / 8 threads, the bots on the rest), 5-minute holds with the official bot: **12,500 players pass** in most runs (p99 tick jitter about 40-75 ms; that laptop's limit, 13,000 fails). The official score is pending.
 
 ## Credits
 
