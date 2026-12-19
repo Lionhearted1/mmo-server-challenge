@@ -16,7 +16,7 @@ Built on the challenge's core protocol, forking the Tidepool reference server (R
 - **Rides:** rent a car (avenues only) or an aircraft to move faster. Renting unlocks that terrain layer for you; it never unlocks for anyone else.
 - **Emotes and memes:** keys 1-9 and 0.
 
-Rank comes from LP; cash buys furniture, staff, rides and consumables. Every number is in `data/ceo.json` (see `ECONOMY.md`). Progress lasts for the session only.
+Rank comes from LP; cash buys furniture, staff, rides and consumables. Every number is in `data/ceo.json`. Progress lasts for the session only.
 
 ## Stack
 
