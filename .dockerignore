@@ -1,0 +1,5 @@
+.git
+target
+**/target
+submissions/*
+!submissions/agi-is-here-bro-lionhearted1
