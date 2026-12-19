@@ -2,7 +2,7 @@
 // 3/4 top-down, 16 px tiles, one integer zoom for every room (set by the screen), so bigger turfs look bigger; rooms
 // bigger than the screen scroll (drag, wheel or arrow keys).
 // Art and data come from assets/hq.png + hq.json (atlas) and assets/hq_catalog.json (rooms, furniture, starter layouts),
-// built by assets/tools/build_hq.py. This module only draws, animates and reports edits; the game owns the rules.
+// built by the art branch's build_hq.py. This module only draws, animates and reports edits; the game owns the rules.
 //
 //   scene.setRoom(turfId)           'basement' | 'cafe' | 'cowork' ('loft') | 'penthouse' | 'volcano' ('lair'); loads that room's starter layout
 //   scene.setLayout([{ item, x, y }])   up to 64 items; x, y in floor tiles from the top-left (wall items: x only, y is ignored)

@@ -1,5 +1,5 @@
 // Meme reactions: the images in assets/memes_custom/, packed into assets/memes.png (28 x 28, 3 frames each) and
-// assets/memes_hd.png by assets/tools/build_memes.py, with mood tags and short captions. Every scene that calls preloadAssets has them.
+// assets/memes_hd.png by the art branch's build_memes.py, with mood tags and short captions. Every scene that calls preloadAssets has them.
 //   memePop(scene, x, y, idOrMood, { caption, scale, follow, depth, life, seed }) -> container (pops in, wobbles, floats out)
 //     idOrMood: a meme id ('rocket') or a mood ('cheer' | 'gasp' | 'win' | 'lose' | 'ahead' | 'behind' | 'neutral')
 //     caption: true = the meme's own caption, a string = your own (ASCII), false/omitted = none

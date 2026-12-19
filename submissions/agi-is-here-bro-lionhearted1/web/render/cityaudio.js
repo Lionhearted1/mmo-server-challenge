@@ -10,7 +10,7 @@
 //   the radio plays from a random point in a random track (like tuning in) and the city music fades out. Empty list: the
 //   city music keeps playing. Drop .mp3 files in the folder and list them to fill it.
 // Engines: assets/sfx/vehicles/vehicles.json maps every vehicle type to one short loop in that folder (built by
-//   assets/tools/build_vehicle_sfx.py). Each sound loops all the time at zero volume; every tenth of a second its
+//   the art branch's build_vehicle_sfx.py). Each sound loops all the time at zero volume; every tenth of a second its
 //   volume and left-right pan follow the cars, aircraft and rides near the camera. Quiet by design: the music stays on top.
 //
 //   import { cityAudio, installCityAudio } from './cityaudio.js';

@@ -1,6 +1,6 @@
 // UI sounds: short 8-bit blips and chimes for everyday taps (menus, tabs, the HypePad, items, maps, chat).
 // One file per sound in assets/sfx/ui/, listed in assets/sfx/ui/sounds.json (file, where it plays, length, optional gain),
-// built by assets/tools/build_sfx.py (synthesized, no samples). Swap a sound by replacing its file.
+// built by the art branch's build_sfx.py (synthesized, no samples). Swap a sound by replacing its file.
 // Inside pitch, poach and duel no click blips play; the crowd sounds (assets/sfx/crowd/) are played by name there.
 //   import { sfx, installUiSounds } from './sfx.js';
 //   installUiSounds({ base: 'assets/', volume: 80 })   // once; Screens does this for you. Hooks DOM clicks, keys and windows.
