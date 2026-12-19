@@ -49,7 +49,7 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 - **Receive side.** 2 receive threads sweep the 16 ports, sleeping 2 ms between sweeps, instead of one thread per port.
 - **Lean game traffic.** Game features ride on replies to player actions. The only automatic message is a small `$SCAM` ticker (27 bytes per player per second, staggered), sent to every player, bots included.
 
-Flags (`run.sh`): `--fan history --rx 2 --lean --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort`.
+Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort`.
 
 **Measured** on a Ryzen 9 4900H laptop under WSL2 (the server on 4 cores / 8 threads, the bots on the rest), 5-minute holds with the official bot: **12,500 players pass** (p99 tick jitter about 40-70 ms). The official score is pending.
 

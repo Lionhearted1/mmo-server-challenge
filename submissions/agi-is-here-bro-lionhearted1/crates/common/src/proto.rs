@@ -25,7 +25,7 @@ pub const S_HOTSPOT: u8 = 0x86;
 pub const S_TICK_END: u8 = 0x87;
 pub const S_REJECT: u8 = 0x88;
 
-// Series AGI extensions, client -> server
+// AGI is here, bro extensions, client -> server
 pub const C_OPP_CLAIM: u8 = 0xA0;
 pub const C_GAME_FINISH: u8 = 0xA1;
 pub const C_DUEL_INVITE: u8 = 0xA2;
@@ -75,15 +75,13 @@ pub const SHOP_CONSUMABLE: u8 = 1;
 /// Chat texts starting with this are emotes; players can't send them as chat.
 pub const EMOTE_MARK: char = '\u{1}';
 
-// Series AGI extensions, server -> client
+// AGI is here, bro extensions, server -> client
 pub const S_COMPANY: u8 = 0xA0;
 pub const S_GAME_START: u8 = 0xA1;
 pub const S_GAME_RESULT: u8 = 0xA2;
 pub const S_CHAT: u8 = 0xA3;
 pub const S_GAME_REJECT: u8 = 0xA4;
 pub const S_DUEL_OFFER: u8 = 0xA5;
-/// Kept for the fan-out; never sent (bobbers stay zero).
-pub const S_BOBBERS: u8 = 0xA6;
 pub const S_DUEL_START: u8 = 0xA7;
 pub const S_DUEL_OPP: u8 = 0xA8;
 pub const S_DUEL_END: u8 = 0xA9;
@@ -105,9 +103,6 @@ pub const S_ENERGY: u8 = 0xB1;
 pub const S_RENT: u8 = 0xB2;
 /// `u32 id, str name, u8 room (rank title), u8 n, n × (u8 item, u8 x, u8 y)`
 pub const S_HQ_LAYOUT: u8 = 0xB3;
-/// `f32 x, f32 y, f32 r, u32 ticks_left` (0 = over): an operator's game event; games started inside it pay the Demo Day
-/// bonus. Game-only: the core hotspot never moves for it.
-pub const S_EVENT: u8 = 0xB4;
 /// `u8 status (BUY_*), u8 kind, u8 item, u64 cash`, to the buyer only.
 pub const S_BUY: u8 = 0xB5;
 /// `u8 n, n × u8` furniture bought (free ones not counted), then `u8 m, m × u8` consumables held.

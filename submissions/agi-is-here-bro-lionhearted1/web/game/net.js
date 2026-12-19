@@ -68,7 +68,6 @@ const DECODE = {
   0xb0: ['board', r => ({ by: r.u8(), online: r.u16(), top: list(r, row), pos: r.u16(), me: row(r) })],
   0xb1: ['energy', r => ({ value: r.u16(), max: r.u16(), regenMs: r.u32(), nextMs: r.u32() })],
   0xb3: ['hqLayout', r => { const id = r.u32(), name = r.str(), room = r.u8(), n = r.u8(); return { id, name, room, items: Array.from({ length: n }, () => [r.u8(), r.u8(), r.u8()]) }; }],
-  0xb4: ['event', r => ({ x: r.f32(), y: r.f32(), r: r.f32(), left: r.u32() })],
   0xb2: ['rent', r => ({ status: r.u8(), vehicle: r.u8(), fare: r.u64(), cash: r.u64() })],
   0xb8: ['staff', r => { const flags = r.u8(), seats = r.u16(), list = r.u8(), n = r.u16(); return { flags, seats, list, people: Array.from({ length: n }, () => ({ id: r.u16(), tier: r.u8(), cost: r.u32(), income: r.u32() })) }; }],
   0xb5: ['buy', r => ({ status: r.u8(), kind: r.u8(), item: r.u8(), cash: r.u64() })],

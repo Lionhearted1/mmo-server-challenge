@@ -26,12 +26,7 @@ const RIDE_REPEAT: u32 = 40;
 const RIDE_CAP: u32 = 12_000;
 const TICKS_PER_MIN: u64 = 60 * TICK_HZ as u64;
 const TICKS_PER_HOUR: u64 = 60 * TICKS_PER_MIN;
-const EVENT_R: f32 = 200.0;
 const HQ_VISIT_GAP: u32 = 10;
-
-/// The operator panel (off unless --admin): a child of this module only so it can read Company's fields.
-#[path = "admin.rs"]
-pub(crate) mod admin;
 
 #[derive(Default)]
 pub(super) struct Company {
@@ -313,27 +308,6 @@ impl World {
         (r.hotspot_mult_min as u64 + self.game_rng.next_u64() % span) as u8
     }
 
-    fn in_event(&self, slot: usize) -> bool {
-        self.event.is_some_and(|(x, y, _)| self.dist2(slot, x, y) <= EVENT_R * EVENT_R)
-    }
-
-    /// The running event (or its end) to one player, or to everyone with None.
-    pub(super) fn send_event(&mut self, to: Option<usize>) {
-        let (x, y, left) = self.event.map_or((0.0, 0.0, 0), |(x, y, ends)| (x, y, ends.saturating_sub(self.tick)));
-        match to {
-            Some(slot) if left > 0 => self.send(slot, S_EVENT, |e| {
-                e.f32(x).f32(y).f32(EVENT_R).u32(left);
-            }),
-            Some(_) => {}
-            None => {
-                let b = &mut self.bcast;
-                let a = begin(b, S_EVENT);
-                b.f32(x).f32(y).f32(EVENT_R).u32(left);
-                end(b, a);
-            }
-        }
-    }
-
     fn refresh_flags(&mut self, slot: usize) {
         let co = &self.players[slot].as_ref().unwrap().co;
         let act = match (&co.game, co.duel) {
@@ -442,7 +416,7 @@ impl World {
         let _ = self.co(slot).energy.spend(cost, tick);
         self.send_energy(slot);
         let game = LiveGame { id: self.next_game, inputs: Vec::new(), overflow: false, kind: opp.kind, seed: self.rng.next_u64() as u32, start: self.tick, mult: 0 };
-        let game = LiveGame { mult: if self.in_hotspot(slot) || self.in_event(slot) { self.roll_mult() } else { 0 }, ..game };
+        let game = LiveGame { mult: if self.in_hotspot(slot) { self.roll_mult() } else { 0 }, ..game };
         self.next_game += 1;
         let steps = if game.kind == OPP_PITCH { ceo().pitch.max_steps } else { ceo().poach.steps };
         let (gid, kind, seed, hot) = (game.id, game.kind, game.seed, game.mult);
@@ -701,7 +675,7 @@ impl World {
 
     fn start_duel(&mut self, a: usize, b: usize, stakes: [u64; 2]) {
         let d = &ceo().duel;
-        let hot = [a, b].iter().any(|&s| self.in_hotspot(s) || self.in_event(s));
+        let hot = [a, b].iter().any(|&s| self.in_hotspot(s));
         let mult = if hot { self.roll_mult() } else { 0 };
         self.co(a).cash -= stakes[0];
         self.co(b).cash -= stakes[1];

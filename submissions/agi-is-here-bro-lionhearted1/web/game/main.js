@@ -61,7 +61,7 @@ class App {
     this.surge = installRideApp(this.hud, {
       plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride, base: 'assets/',
       vehicles: () => this.cfg.rides.vehicles.map(v => ({ type: v.type, mode: v.mode, name: titleCase(v.type), fare: v.fare * 1000 })),
-      places: () => [...(this.hot ? [{ name: 'Demo Day', x: this.hot.x, y: this.hot.y, tag: 'LIVE' }] : []), ...(this.event ? [{ name: 'Special event', x: this.event.x, y: this.event.y, tag: 'EVENT' }] : []), ...VENUES.map(v => ({ name: v.name, x: v.x, y: v.y }))],
+      places: () => [...(this.hot ? [{ name: 'Demo Day', x: this.hot.x, y: this.hot.y, tag: 'LIVE' }] : []), ...VENUES.map(v => ({ name: v.name, x: v.x, y: v.y }))],
     });
     this.surge.on('book', b => this.book(b));
     this.emotes = new EmoteBar({ base: 'assets/', blocked: () => this.busy() || this.onTitle });
@@ -90,14 +90,14 @@ class App {
     this.hot = null; this.opps = []; this.taken = new Set(); this.keys = new Set(); this.moveSeq = 0; this.sentDir = [0, 0];
     this.minigame = null; this.active = null; this.useSeq = 0; this.full = false; this.lastAxis = 'x'; this.joy = null;
     this.pad.reset(); this.hud.set({ market: { scam: null } });
-    this.ride = null; this.booking = null; this.event = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
+    this.ride = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
   }
 
   // ------------------------------------------------------------ title and connection
 
   async title() {
     this.onTitle = true; this.gameUi(false); this.city.setMe(-1); this.city.setPlayers([]);
-    let name = localStorage.getItem('seriesagi.name') || '', look;
+    let name = localStorage.getItem('agiisherebro.name') || '', look;
     for (;;) {
       const shown = this.screens.title({ name, version: 'v0.2' });
       ({ name, look } = await shown);
@@ -148,7 +148,7 @@ class App {
       this.screens.hideLoading(); this.gameUi(true); this.city.setMe(w.id); this.city.setCameraTarget(null);
       if (w.name !== this.pendingName) this.ui.toast(`That name was not allowed, you are ${w.name}`, 'bad', 4000);
       else this.ui.toast(`Welcome to the city, ${w.name}!`, 'gold');
-      localStorage.setItem('seriesagi.name', this.pendingName);
+      localStorage.setItem('agiisherebro.name', this.pendingName);
       this.syncHud();
       if (!tutorialSeen('welcome')) showTutorial(this.ui, 'welcome');
     });
@@ -212,11 +212,6 @@ class App {
       const was = this.waiting(), had = this.staff ? this.team() : null; this.staff = st; this.syncHud(); this.hqEl && this.hqTeam?.();
       if (had !== null && this.team() > had) this.ui.toast(`+${this.team() - had} hire${this.team() - had > 1 ? 's' : ''} joined your team (${this.team()}/${st.seats} desks)`, 'gold', 3500);
       if (this.waiting() > was) this.staffPrompt();
-    });
-    on('event', e => {
-      this.event = e.left ? e : null;
-      this.chat.push({ kind: 'system', text: e.left ? `Special event at ${Math.round(e.x)}, ${Math.round(e.y)} for ${Math.ceil(e.left / 20)} s: Demo Day rewards there!` : 'The special event is over.' });
-      if (e.left) this.ui.toast('Special event! Check the ride app for the spot', 'gold', 4000);
     });
     on('duelOffer', o => this.duels.offer(o));
     on('duelDeclined', d => this.duels.declined(d));
@@ -800,7 +795,7 @@ addEventListener('error', e => oops(e.error || e.message));
 addEventListener('unhandledrejection', e => oops(e.reason));
 
 const app = new App();
-window.seriesAgi = app;
+window.agiIsHereBro = app;
 app.boot().catch(e => {
   console.error(e);
   document.getElementById('err').textContent = `Could not start the game: ${e?.message || e}\nIs the server running? Reload to try again.`;

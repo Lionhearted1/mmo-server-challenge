@@ -1,4 +1,4 @@
-//! Shared code for Series AGI: the core contract, terrain, wire protocol,
+//! Shared code for AGI is here, bro: the core contract, terrain, wire protocol,
 //! the game config and the minigame simulations (ported to JS in web/game).
 
 pub mod ceo;

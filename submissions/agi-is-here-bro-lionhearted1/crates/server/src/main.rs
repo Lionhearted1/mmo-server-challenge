@@ -1,7 +1,7 @@
 //! AGI is here, bro: the game server (built on the Tidepool reference server).
 //!
 //! Env / flags:
-//!   HOTSPOT_SEED  u64 seed for the core hotspot path (required by the rules; default 1; FRENZY_SEED also accepted)
+//!   HOTSPOT_SEED  u64 seed for the core hotspot path (required by the rules; default 1)
 //!   --bind ADDR   default 0.0.0.0
 //!   --port N      first port, default 7000 (listens on N..N+16)
 //!   --ports K     how many ports, default 16
@@ -10,9 +10,9 @@
 //!   --workers N   fan-out threads, default = cores
 //!   --transport T udp (default, as in official runs; see tide::udp) or tcp; UDP uses one IO thread per port
 //!   --senders N   UDP only: N threads do the sendmmsg calls (0 = fan-out workers send inline)
-//!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default data/tidepool_terrain.txt;
+//!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default terrain.txt (our city);
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
-//!   --fan F       stagger (default, ours: see fan.rs) or tidepool (the original per-tick rescan)
+//!   --fan F       stagger (default, see fan.rs), viewer or history
 //!   --lists L     stagger: narrow (default, 4-byte entries) or wide (8-byte)
 //!   --pack P      stagger over UDP: direct (default, records straight into datagrams) or copy
 //!   --order O     slot (default) or cell (viewers in grid-cell order)
@@ -28,8 +28,6 @@
 //!                 chunks (each socket's clients in --chunks N pieces, default 4)
 //!   --pin         pin the fan-out threads to CPUs (Linux); --no-pin overrides it
 //!   --send-queue N  with --senders: batches each sender's queue holds before workers wait (default 16)
-//!   --lean        drop Tidepool's minimap/feed broadcasts and per-USE wallet; spread spawns
-//!   --no-bob      never send Tidepool's bobber positions (S_BOBBERS)
 //!   --cost-split  cut the chunked fan-out's tasks by last tick's cost, costliest first
 //!   --rx N        UDP receive threads (default: one per port); thread r owns ports r, r+N, ...
 //!   --simd        bitmask distance tests, 8 at a time with AVX2 (ring scan, history edge cells)
@@ -42,8 +40,6 @@
 //!   --rx-batch N  receive with recvmmsg, N datagrams per call (default 0: one recv_from each)
 //!   --tx-wait-us N  a full send buffer is waited for N µs, up to 4 times per batch (default 2000)
 //!   --keep R      leave radius 150-155 for the stagger fan-outs (default 155)
-//!   --admin       operator panel (also ADMIN=1); off by default. Needs ADMIN_PASSWORD; ADMIN_BIND
-//!                 (default 127.0.0.1) and ADMIN_PORT (default 7999). See admin.rs.
 
 mod game;
 mod simd;
@@ -59,8 +55,7 @@ fn arg(name: &str) -> Option<String> {
 
 fn main() {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    // HOTSPOT_SEED (FRENZY_SEED is the old name)
-    let seed: u64 = std::env::var("HOTSPOT_SEED").or_else(|_| std::env::var("FRENZY_SEED")).ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let seed: u64 = std::env::var("HOTSPOT_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let bind = arg("--bind").unwrap_or_else(|| "0.0.0.0".into());
     let port: u16 = arg("--port").and_then(|s| s.parse().ok()).unwrap_or(7000);
     let nports: u16 = arg("--ports").and_then(|s| s.parse().ok()).unwrap_or(16);
@@ -132,12 +127,12 @@ fn main() {
         net::start(&bind, port..port + nports, io, stats.clone()).expect("failed to listen")
     };
     eprintln!(
-        "tidepool server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | frenzy seed {seed}",
+        "agi-is-here-bro server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | hotspot seed {seed}",
         port + nports - 1,
         if udp { "udp" } else { "tcp" },
         if udp { rx.min(nports as usize) } else { io }
     );
-    let terrain = arg("--terrain").unwrap_or_else(|| "data/tidepool_terrain.txt".into());
+    let terrain = arg("--terrain").unwrap_or_else(|| "terrain.txt".into());
     let map = if terrain == "none" {
         tide::map::TerrainMap::open()
     } else {
@@ -171,18 +166,14 @@ fn main() {
             std::process::exit(1);
         }
     }
-    // None (no thread, no socket) unless --admin or ADMIN=1
-    let admin = game::admin::start(port..port + nports, &map);
     let mut world = game::World::new(seed, map);
     world.udp = udp;
     world.fan = fan_cfg;
     world.release = release.map(std::time::Duration::from_millis);
     world.pace = pace.map(|(a, b)| (std::time::Duration::from_millis(a), std::time::Duration::from_millis(b)));
-    world.lean = std::env::args().any(|a| a == "--lean");
-    world.no_bob = std::env::args().any(|a| a == "--no-bob");
     world.cost_split = std::env::args().any(|a| a == "--cost-split");
     eprintln!(
-        "fan-out: {} | simd-level {simd_level} | gso-segs {gso_segs} batch {batch} rx-pace {rx_pace_ms} ms rx-batch {rx_batch} tx-wait {tx_wait_us} us | send {}{}{}",
+        "fan-out: {} | simd-level {simd_level} | gso-segs {gso_segs} batch {batch} rx-pace {rx_pace_ms} ms rx-batch {rx_batch} tx-wait {tx_wait_us} us | send {}{}",
         world.fan.describe(),
         if let Some((a, b)) = pace { format!("paced over +{a}-{b} ms") } else if after || release.is_some() { "after build".to_string() } else { "inline".to_string() },
         match (release, recverr) {
@@ -191,12 +182,8 @@ fn main() {
             (None, true) => ", IP_RECVERR".to_string(),
             (None, false) => String::new(),
         },
-        if world.lean { " | lean" } else { "" }
     );
-    if world.no_bob {
-        eprintln!("no bobbers (S_BOBBERS off)");
-    }
-    game::run(world, ios, stats, admin);
+    game::run(world, ios, stats);
 }
 
 /// `--pin`: keep this thread on one CPU (Linux; a no-op elsewhere).

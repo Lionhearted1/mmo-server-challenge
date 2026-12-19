@@ -11,7 +11,7 @@ import { installCityAudio } from './cityaudio.js';
 import { defaultShaders } from './shaders.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEFAULT_SETTINGS = { music: 60, sfx: 80, grade: true, shake: true, bubbles: true, minimap: true, reduceMotion: false, shaders: defaultShaders() };
-const KEY = 'seriesagi.settings';
+const KEY = 'agiisherebro.settings';
 const CSS = `
 .sc-title{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;font:16px KenneyPixel,monospace;-webkit-font-smoothing:none;
   background:radial-gradient(ellipse at center,rgba(29,43,58,.25) 0%,rgba(29,43,58,.75) 100%);transition:opacity .4s}
@@ -51,7 +51,7 @@ export class Screens extends EventTarget {
   get settingsNow() { return { ...this.s }; }
   /** Title screen over the live city. Your look comes from your name (looks.js), previewed as you type.
    *  Resolves { name, look } when PLAY is pressed with a valid name. */
-  async title({ name = localStorage.getItem('seriesagi.name') || '', online = null, version = 'v0.1' } = {}) {
+  async title({ name = localStorage.getItem('agiisherebro.name') || '', online = null, version = 'v0.1' } = {}) {
     await this.ui.atlas;
     return new Promise(res => {
       const el = document.createElement('div'); el.className = 'sc-title';
@@ -71,7 +71,7 @@ export class Screens extends EventTarget {
         const n = nameNow(), look = lookFromName(n);
         if (n.length < 2) { err.textContent = 'Name your company (2-16 letters)'; inp.focus(); return; }
         if (!/^[A-Za-z0-9 .\-_']+$/.test(n)) { err.textContent = 'Letters, numbers, spaces and . - _ only'; inp.focus(); return; }
-        localStorage.setItem('seriesagi.name', n);
+        localStorage.setItem('agiisherebro.name', n);
         el.classList.add('out'); setTimeout(() => el.remove(), 400); res({ name: n, look });
       };
       el.querySelector('.sc-play').onclick = play;
@@ -95,7 +95,7 @@ export class Screens extends EventTarget {
       } }).then(v => { if (v === 'reset') { this.s = { ...DEFAULT_SETTINGS }; this.save(); return this.settings(); } });
   }
   save() { sfx.setVolume(this.s.sfx); localStorage.setItem(KEY, JSON.stringify(this.s)); this.dispatchEvent(new CustomEvent('settings', { detail: { ...this.s } }));
-    window.dispatchEvent(new CustomEvent('seriesagi:settings', { detail: { ...this.s } }));   // for parts that follow a setting live (lighting shaders) 
+    window.dispatchEvent(new CustomEvent('agiisherebro:settings', { detail: { ...this.s } }));   // for parts that follow a setting live (lighting shaders) 
   }
   help() {
     const k = (...ks) => `<div>${ks.map(x => `<span class="sc-k">${x}</span>`).join('')}</div>`;

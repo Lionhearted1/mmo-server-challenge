@@ -27,8 +27,6 @@
 //! - `--order slot|cell`: viewers in slot order or in grid-cell order
 //!   (neighbouring viewers scan the same cells back to back).
 //!
-//! `--fan tidepool` runs Tidepool's original per-tick rescan instead.
-//!
 //! `--fan viewer` staggers by **viewer** instead (see [`build_viewer`]): on
 //! its own turn a viewer sends everyone in view, and cells wholly within 150
 //! units are copied as blocks with no distance checks; on the other three
@@ -48,8 +46,7 @@ pub const QUARANTINE: u32 = 8;
 /// Fan-out options, from the server's command line.
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
-    pub stagger: bool,
-    /// `--fan viewer`: stagger by viewer (implies `stagger`)
+    /// `--fan viewer`: stagger by viewer
     pub by_viewer: bool,
     /// `--fan history`: by viewer, with no per-viewer sets (see [`build_history`])
     pub by_history: bool,
@@ -87,10 +84,13 @@ impl Cfg {
             }
         }
         let fan = arg("--fan");
+        if let Some(f) = fan.as_deref().filter(|f| !matches!(*f, "stagger" | "viewer" | "history")) {
+            eprintln!("--fan: expected stagger, viewer or history, got {f}");
+            std::process::exit(2);
+        }
         let by_history = fan.as_deref() == Some("history");
         let by_viewer = by_history || fan.as_deref() == Some("viewer");
         Cfg {
-            stagger: by_viewer || pick(arg, "--fan", "stagger", "tidepool", true),
             by_viewer,
             by_history,
             by_socket: matches!(arg("--split").as_deref(), Some("socket") | Some("chunks")),
@@ -126,9 +126,6 @@ impl Cfg {
             if self.prefetch { "on" } else { "off" },
             if self.zsort { "on" } else { "off" }
         );
-        if !self.stagger {
-            return format!("fan tidepool, order {}, {tail}", if self.cell_order { "cell" } else { "slot" });
-        }
         if self.by_viewer {
             let mode = if self.by_history { "history (leave at 150)" } else { "viewer" };
             return format!("fan {mode}, pack {}, {tail}", if self.direct { "direct" } else { "copy" });
@@ -285,14 +282,8 @@ fn rows(g: &Grid, x: f32, y: f32, r: f32, mut f: impl FnMut(usize, usize)) {
 }
 
 #[inline]
-fn emit<R: Recs>(rs: &mut R, bobs: &mut Vec<(u32, (i8, i8))>, c: &FanCtx, q: usize, rec: &[u8; STATE_RECORD]) {
+fn emit<R: Recs>(rs: &mut R, rec: &[u8; STATE_RECORD]) {
     rs.rec(rec);
-    if c.any_bob {
-        let b = c.bob[q];
-        if b != (0, 0) {
-            bobs.push((c.ids[q], b));
-        }
-    }
 }
 
 /// Build viewer `v`'s tick: STATE records and unreliable frames into `rs`,
@@ -304,7 +295,6 @@ pub(super) fn build<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl
     }
     tl.enters.clear();
     tl.leaves.clear();
-    tl.bobs.clear();
     let tick = c.tick;
     // a far player's turn: (id + tick) % 4 == 0
     let due = (FAR_EVERY - tick % FAR_EVERY) % FAR_EVERY;
@@ -331,23 +321,11 @@ pub(super) fn build_any<R: Recs>(cfg: Cfg, v: usize, view: &mut View, c: &FanCtx
     }
 }
 
-/// Everything after the scan: bobbers and TICK_END (unreliable), INFO, LEAVE
+/// Everything after the scan: TICK_END (unreliable), INFO, LEAVE
 /// and chat (reliable).
 fn finish<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut R) {
     let tick = c.tick;
-    let mut kinds = [0u64; 5];
-    // Tidepool extension: bobbers of the players just sent
-    for chunk in tl.bobs.chunks(BOBBERS_MAX) {
-        tl.tmp.clear();
-        let a = begin(&mut tl.tmp, S_BOBBERS);
-        tl.tmp.u32(tick).u16(chunk.len() as u16);
-        for &(id, (bx, by)) in chunk {
-            tl.tmp.u32(id).i8(bx).i8(by);
-        }
-        end(&mut tl.tmp, a);
-        kinds[0] += tl.tmp.len() as u64;
-        rs.frame(&tl.tmp);
-    }
+    let mut kinds = [0u64; 4];
 
     let out = &mut view.out;
     let n0 = out.len();
@@ -386,10 +364,10 @@ fn finish<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut 
     end(&mut tl.tmp, a);
     rs.frame(&tl.tmp);
 
-    kinds[1] += (n1 - n0) as u64;
-    kinds[2] += (n2 - n1) as u64;
-    kinds[3] += (out.len() - n2) as u64;
-    kinds[4] += tl.tmp.len() as u64;
+    kinds[0] += (n1 - n0) as u64;
+    kinds[1] += (n2 - n1) as u64;
+    kinds[2] += (out.len() - n2) as u64;
+    kinds[3] += tl.tmp.len() as u64;
     for (t, k) in tl.kind_bytes.iter_mut().zip(kinds) {
         *t += k;
     }
@@ -402,16 +380,16 @@ fn finish<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut 
     }
 }
 
-static KIND_BYTES: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static KIND_BYTES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
-pub fn kind_totals() -> [u64; 5] {
+pub fn kind_totals() -> [u64; 4] {
     std::array::from_fn(|i| KIND_BYTES[i].load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// "a/b/c/d/e%" shares of `total` since `last` (updated to now), for the 5-s log.
-pub fn kind_shares(last: &mut [u64; 5], total: u64) -> String {
+/// "a/b/c/d%" shares of `total` since `last` (updated to now), for the 5-s log.
+pub fn kind_shares(last: &mut [u64; 4], total: u64) -> String {
     let now = kind_totals();
-    let s: Vec<String> = (0..5).map(|i| format!("{:.1}", (now[i] - last[i]) as f64 * 100.0 / total.max(1) as f64)).collect();
+    let s: Vec<String> = (0..4).map(|i| format!("{:.1}", (now[i] - last[i]) as f64 * 100.0 / total.max(1) as f64)).collect();
     *last = now;
     s.join("/") + "%"
 }
@@ -453,7 +431,6 @@ pub(super) fn build_viewer<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &
     }
     tl.enters.clear();
     tl.leaves.clear();
-    tl.bobs.clear();
     if view.fresh || (c.ids[v] / FAR_EVERY + c.tick) % FAR_EVERY == 0 {
         view.fresh = false;
         viewer_turn(v, view, c, tl, rs);
@@ -470,7 +447,7 @@ fn viewer_turn<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
         tl.gen32 = 2;
     }
     let (was, kept) = (tl.gen32, tl.gen32 + 1);
-    let Tl { stamp32: stamp, nseen, enters, leaves, bobs, .. } = tl;
+    let Tl { stamp32: stamp, nseen, enters, leaves, .. } = tl;
     for &q in &view.seen {
         stamp[q as usize] = was;
     }
@@ -512,7 +489,7 @@ fn viewer_turn<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                 continue;
             }
             nseen.push(q as u32);
-            emit(rs, bobs, c, q, &g.rec[k]);
+            emit(rs, &g.rec[k]);
         }
         if ia < ib {
             // interior: everyone is within 150; records as block copies
@@ -532,10 +509,6 @@ fn viewer_turn<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                 }
                 stamp[q] = kept;
                 nseen.push(q as u32);
-                let bb = c.bob[q];
-                if bb != (0, 0) {
-                    bobs.push((c.ids[q], bb));
-                }
             }
         }
     }
@@ -549,7 +522,7 @@ fn viewer_turn<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
 }
 
 fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut R) {
-    let Tl { enters, bobs, .. } = tl;
+    let Tl { enters, .. } = tl;
     let (vx, vy) = (c.xs[v], c.ys[v]);
     let g = c.grid;
     if c.simd {
@@ -563,7 +536,7 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                     let (ra, rb) = (k0 + s, k0 + e);
                     let fi = g.fresh_k.partition_point(|&k| (k as usize) < ra);
                     let fresh_in = g.fresh_k.get(fi).is_some_and(|&k| (k as usize) < rb);
-                    let plain = !c.any_bob && !(ra..rb).contains(&me) && !fresh_in;
+                    let plain = !(ra..rb).contains(&me) && !fresh_in;
                     if plain {
                         rs.recs(&g.rec[ra..rb]);
                         return;
@@ -577,7 +550,7 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                             view.seen.push(q as u32);
                             enters.push(q as u32);
                         }
-                        emit(rs, bobs, c, q, &g.rec[k]);
+                        emit(rs, &g.rec[k]);
                     }
                 });
                 k0 = k1;
@@ -600,7 +573,7 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                 view.seen.push(q as u32);
                 enters.push(q as u32);
             }
-            emit(rs, bobs, c, q, &g.rec[k]);
+            emit(rs, &g.rec[k]);
         }
     });
 }
@@ -627,7 +600,6 @@ pub(super) fn build_history<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: 
     }
     tl.enters.clear();
     tl.leaves.clear();
-    tl.bobs.clear();
     let age = c.tick.wrapping_sub(view.survey_tick);
     if view.fresh || age >= FAR_EVERY || (c.ids[v] / FAR_EVERY + c.tick) % FAR_EVERY == 0 {
         history_survey(v, view, c, tl, rs);
@@ -661,7 +633,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
         tl.gen32 = 2;
     }
     let known = tl.gen32;
-    let Tl { stamp32: stamp, enters, leaves, bobs, .. } = tl;
+    let Tl { stamp32: stamp, enters, leaves, .. } = tl;
     let (vx, vy) = (c.xs[v], c.ys[v]);
     let g = c.grid;
     let me = g.at[v] as usize;
@@ -719,7 +691,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
         None => (-1.0, 0.0),
     };
 
-    let flush = |ra: usize, rb: usize, rs: &mut R, enters: &mut Vec<u32>, bobs: &mut Vec<(u32, (i8, i8))>| {
+    let flush = |ra: usize, rb: usize, rs: &mut R, enters: &mut Vec<u32>| {
         if ra >= rb {
             return;
         }
@@ -737,20 +709,12 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
                 enters.push(q as u32);
             }
         }
-        if c.any_bob {
-            for k in ra..rb {
-                let q = g.items[k] as usize;
-                if c.bob[q] != (0, 0) && k != me {
-                    bobs.push((c.ids[q], c.bob[q]));
-                }
-            }
-        }
     };
 
     // edge cells of the 4-tick survey: neighbouring ones in a row are tested as one
     // run, so the masks see whole runs of players instead of a few per cell
     let simd4 = prev.filter(|&(t0, ..)| c.simd && c.tick.wrapping_sub(t0) == FAR_EVERY).map(|(_, x0, y0, _)| (x0, y0));
-    let edge = |ea: usize, eb: usize, rs: &mut R, enters: &mut Vec<u32>, leaves: &mut Vec<u32>, bobs: &mut Vec<(u32, (i8, i8))>| {
+    let edge = |ea: usize, eb: usize, rs: &mut R, enters: &mut Vec<u32>, leaves: &mut Vec<u32>| {
         let Some((x0, y0)) = simd4 else { return };
         let mut k0 = ea;
         while k0 < eb {
@@ -759,16 +723,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             let was_m = crate::simd::circle_mask(&g.hx[k0..k1], &g.hy[k0..k1], x0, y0, r2);
             let me_bit = if (k0..k1).contains(&me) { 1u64 << (me - k0) } else { 0 };
             let vis = now_m & !me_bit;
-            if c.any_bob {
-                let mut m = vis;
-                while m != 0 {
-                    let k = k0 + m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    emit(rs, bobs, c, g.items[k] as usize, &g.rec[k]);
-                }
-            } else {
-                crate::simd::for_runs(vis, |s, e| rs.recs(&g.rec[k0 + s..k0 + e]));
-            }
+            crate::simd::for_runs(vis, |s, e| rs.recs(&g.rec[k0 + s..k0 + e]));
             let mut m = vis & !was_m;
             while m != 0 {
                 let q = g.items[k0 + m.trailing_zeros() as usize] as usize;
@@ -805,7 +760,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             };
             if far_now <= in_now2 && was_in {
                 if a != rb {
-                    flush(ra, rb, rs, enters, bobs);
+                    flush(ra, rb, rs, enters);
                     ra = a;
                 }
                 rb = b;
@@ -816,7 +771,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             }
             if simd4.is_some() {
                 if a != eb {
-                    edge(ea, eb, rs, enters, leaves, bobs);
+                    edge(ea, eb, rs, enters, leaves);
                     ea = a;
                 }
                 eb = b;
@@ -831,7 +786,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
                 let now = dx * dx + dy * dy <= r2;
                 let before = prev.is_some_and(|p| was(q, p));
                 if now {
-                    emit(rs, bobs, c, q, &g.rec[k]);
+                    emit(rs, &g.rec[k]);
                     if !before && stamp[q] != known {
                         enters.push(q as u32);
                     }
@@ -840,8 +795,8 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
                 }
             }
         }
-        flush(ra, rb, rs, enters, bobs);
-        edge(ea, eb, rs, enters, leaves, bobs);
+        flush(ra, rb, rs, enters);
+        edge(ea, eb, rs, enters, leaves);
     }
     view.survey_tick = c.tick;
     view.survey_x = vx;
@@ -858,7 +813,7 @@ fn full_scan<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut 
     }
     let was = (tl.gen as u64) << 32;
     let kept = ((tl.gen + 1) as u64) << 32;
-    let Tl { stamp, enters, leaves, bobs, .. } = tl;
+    let Tl { stamp, enters, leaves, .. } = tl;
     let lists = E::lists(view);
     for l in lists.iter() {
         for &e in l {
@@ -884,13 +839,13 @@ fn full_scan<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut 
             if st == was | id as u64 {
                 stamp[q] = kept | id as u64;
                 if d2 <= NEAR * NEAR || id % FAR_EVERY == due {
-                    emit(rs, bobs, c, q, &g.rec[k]);
+                    emit(rs, &g.rec[k]);
                 }
             } else if d2 <= AOI * AOI && st != kept | id as u64 {
                 stamp[q] = kept | id as u64;
                 lists[(id % FAR_EVERY) as usize].push(E::make(q, id));
                 enters.push(q as u32);
-                emit(rs, bobs, c, q, &g.rec[k]);
+                emit(rs, &g.rec[k]);
             }
         }
     });
@@ -908,7 +863,7 @@ fn full_scan<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut 
 }
 
 fn partial<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut R, due: u32) {
-    let Tl { enters, leaves, bobs, .. } = tl;
+    let Tl { enters, leaves, .. } = tl;
     let lists = E::lists(view);
     let (vx, vy) = (c.xs[v], c.ys[v]);
     let g = c.grid;
@@ -931,7 +886,7 @@ fn partial<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl
                     enters.push(q as u32);
                 }
             }
-            emit(rs, bobs, c, q, &g.rec[k]);
+            emit(rs, &g.rec[k]);
         }
     });
     let l = &mut lists[due as usize];
@@ -954,7 +909,7 @@ fn partial<E: Entry, R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl
         }
         if d2 > NEAR * NEAR {
             // near ones were sent by the ring scan
-            emit(rs, bobs, c, q, &c.recs[q]);
+            emit(rs, &c.recs[q]);
         }
         i += 1;
     }

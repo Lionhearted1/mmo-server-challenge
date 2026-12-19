@@ -14,7 +14,7 @@
 //   volume and left-right pan follow the cars, aircraft and rides near the camera. Quiet by design: the music stays on top.
 //
 //   import { cityAudio, installCityAudio } from './cityaudio.js';
-//   installCityAudio({ base: 'assets/', music: 60, sfx: 80 })   // once; Screens does this. Follows 'seriesagi:settings' live
+//   installCityAudio({ base: 'assets/', music: 60, sfx: 80 })   // once; Screens does this. Follows 'agiisherebro:settings' live
 //   cityAudio.watch(cityScene)                                  // CityScene does this in create()
 //   cityAudio.state()                                           // { on, mode, track, part, music, engines } for tests
 // Light on phones: music streams through two <audio> elements (no big decoded buffers), engines are ten 2 s loops.
@@ -48,7 +48,7 @@ class CityAudio {
       if (this.ctx.state === 'suspended' && !document.hidden) this.ctx.resume();
     };
     addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true);
-    addEventListener('seriesagi:settings', e => this.setVolumes(e.detail || {}));
+    addEventListener('agiisherebro:settings', e => this.setVolumes(e.detail || {}));
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
       if (document.hidden) { this.ctx.suspend(); this.decks.forEach(d => d.el.pause()); }

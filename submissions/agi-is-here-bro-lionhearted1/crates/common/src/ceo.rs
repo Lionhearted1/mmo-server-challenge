@@ -1,4 +1,4 @@
-//! Series AGI config (`data/ceo.json`), the name/chat filter and the opportunity hash.
+//! AGI is here, bro config (`data/ceo.json`), the name/chat filter and the opportunity hash.
 
 use serde::Deserialize;
 use std::sync::OnceLock;

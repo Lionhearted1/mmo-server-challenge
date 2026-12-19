@@ -10,7 +10,7 @@
   ],
 
   "rewards": {
-    "_comment": "LP = LARP points (rank points). Demo Day (and admin events) multiply positive pitch/raid rewards by a random whole number from hotspot_mult_min to hotspot_mult_max, rolled when the game starts.",
+    "_comment": "LP = LARP points (rank points). Demo Day multiplies positive pitch/raid rewards by a random whole number from hotspot_mult_min to hotspot_mult_max, rolled when the game starts.",
     "hotspot_mult_min": 2,
     "hotspot_mult_max": 3,
     "pitch": {

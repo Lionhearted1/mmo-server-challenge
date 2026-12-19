@@ -24,7 +24,7 @@
 import { sunAt } from './shademaps.js';
 import { N, CELL_PX } from './cityplan.js';
 
-const KEY = 'seriesagi.settings', LEVELS = ['off', 'low', 'mid', 'high'], WORLD = N * CELL_PX;
+const KEY = 'agiisherebro.settings', LEVELS = ['off', 'low', 'mid', 'high'], WORLD = N * CELL_PX;
 let DAY = 15 * 60;                       // one game day in real seconds (setDayLength)
 /** Length of one game day in real minutes (lighting, shadows, city music). Every client must use the same value. */
 export function setDayLength(minutes) { if (minutes > 0) DAY = minutes * 60; }
@@ -47,7 +47,7 @@ export function shadeLevel() {
 export function onShadeChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 const notify = () => { const l = shadeLevel(); listeners.forEach(f => f(l)); };
 if (typeof window !== 'undefined') {
-  window.addEventListener('seriesagi:settings', notify);
+  window.addEventListener('agiisherebro:settings', notify);
   window.addEventListener('storage', e => { if (e.key === KEY) notify(); });
 }
 /** Time of day 0..1 from the shared game clock (seconds), so every player sees the same sky. */

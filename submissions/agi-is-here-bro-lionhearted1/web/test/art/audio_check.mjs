@@ -43,9 +43,9 @@ const list = page => page.evaluate(async () => { await window.cityAudio.lists; r
   await page.evaluate(() => window.sandboxCity().scene.resume()); await page.waitForTimeout(1500); s = await st(page);
   check('city back: music again', s.on && s.playing, s);
 
-  await page.evaluate(() => dispatchEvent(new CustomEvent('seriesagi:settings', { detail: { music: 0, sfx: 80 } }))); await page.waitForTimeout(600); s = await st(page);
+  await page.evaluate(() => dispatchEvent(new CustomEvent('agiisherebro:settings', { detail: { music: 0, sfx: 80 } }))); await page.waitForTimeout(600); s = await st(page);
   check('Music slider at 0: stops', !s.playing && s.music === 0, s);
-  await page.evaluate(() => dispatchEvent(new CustomEvent('seriesagi:settings', { detail: { music: 60, sfx: 80 } }))); await page.waitForTimeout(800); s = await st(page);
+  await page.evaluate(() => dispatchEvent(new CustomEvent('agiisherebro:settings', { detail: { music: 60, sfx: 80 } }))); await page.waitForTimeout(800); s = await st(page);
   check('Music slider back up: plays', s.playing && s.music > 0, s);
   if (page.errs.length) { bad++; console.log('FAIL page errors: ' + page.errs.join(' | ')); }
   await page.close();

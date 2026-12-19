@@ -34,7 +34,6 @@ mod hypepad;
 pub const TICK_HZ: u32 = 20;
 pub const TICK: Duration = Duration::from_millis(50);
 const AOI: f32 = 150.0;
-const AOI_KEEP: f32 = 155.0;
 const NEAR: f32 = 50.0;
 const FAR_EVERY: u32 = 4;
 const CELL: f32 = 25.0;
@@ -70,8 +69,6 @@ struct View {
     out: Vec<u8>,
     events: Vec<u8>, // self events produced during the sim phase
     unrel: Vec<u8>,  // UDP only: STATE + TICK_END, sent unreliably
-    vis: Vec<(u32, u32)>, // --fan tidepool: (slot, id) visible last tick
-    vis_new: Vec<(u32, u32)>,
     // --fan stagger: visible set by update turn (id % 4)
     l32: [Vec<u32>; 4],
     l64: [Vec<u64>; 4],
@@ -79,7 +76,6 @@ struct View {
 
 impl View {
     fn reset(&mut self) {
-        self.vis.clear();
         self.out.clear();
         self.events.clear();
         self.l32.iter_mut().for_each(|l| l.clear());
@@ -182,10 +178,9 @@ pub struct World {
     ys: Vec<f32>,
     states: Vec<u8>,
     prev_states: Vec<u8>,
-    bob: Vec<(i8, i8)>,
     move_seq: Vec<u32>,
     names: Vec<String>,
-    /// core terrain layer (Tidepool: 0 on foot, 1 in a boat)
+    /// core terrain layer (0 on foot, 1 driving on an avenue, 2 flying)
     layers: Vec<u8>,
     dirs: Vec<(f32, f32)>, // movement direction (hot copy of Player::dir)
     chat_idx: Vec<u32>,
@@ -216,10 +211,8 @@ pub struct World {
     /// `--fan history`: (tick, slot, id) of players removed in the last 5 ticks
     retired: Vec<(u32, u32, u32)>,
     /// an operator's game event (x, y, ends at tick): Demo Day rewards inside it
-    pub(super) event: Option<(f32, f32, u32)>,
     /// ids of players whose ride is still being repeated to nearby players
     riders: Vec<u32>,
-    any_bob: bool,
     /// last tick's fan-out worker busy time (max, mean, min) in ns
     busy: (u64, u64, u64),
     pub fan: fan::Cfg,
@@ -227,7 +220,7 @@ pub struct World {
     conn_slot: HashMap<u32, usize>,
     pending: HashMap<u32, (Peer, u32)>,
     // world
-    /// core terrain: which layers may stand in each cell (data/tidepool_terrain.txt)
+    /// core terrain: which layers may stand in each cell (terrain.txt)
     map: TerrainMap,
     grid: Grid,
     big: HotspotPath, // the core hotspot: Demo Day
@@ -254,11 +247,6 @@ pub struct World {
     pub release: Option<Duration>,
     /// `--pace A-B`: deferred sends spread over [A, B] ms after the tick's start
     pub pace: Option<(Duration, Duration)>,
-    /// `--lean`: none of Tidepool's per-player extras (minimap and feed broadcasts,
-    /// wallet on every USE) and spawns spread over all land, like our game will be
-    pub lean: bool,
-    /// `--no-bob`: never send Tidepool's bobber positions (S_BOBBERS); our client ignores them
-    pub no_bob: bool,
 }
 
 thread_local! {
@@ -276,10 +264,7 @@ struct Tl {
     // this exact player was visible last tick (a reused slot can't match)
     stamp: Vec<u64>,
     gen: u32,
-    sends: Vec<u32>,
     enters: Vec<u32>,
-    chat_from: Vec<u32>,
-    bobs: Vec<(u32, (i8, i8))>,
     leaves: Vec<u32>,
     tmp: Vec<u8>,
     // --fan viewer: per slot, a generation (2 per turn: "was seen", "kept")
@@ -287,13 +272,11 @@ struct Tl {
     gen32: u32,
     nseen: Vec<u32>,
     surveys: u64,
-    // bytes per frame kind (see fan::KINDS), flushed to fan::KIND_BYTES every 32 viewers
-    kind_bytes: [u64; 5],
+    // bytes per frame kind (info, leave, chat, tick end), flushed to fan::KIND_BYTES every 32 viewers
+    kind_bytes: [u64; 4],
     finished: u32,
 }
 
-/// Bobber entries per S_BOBBERS frame (keeps a frame inside one datagram).
-const BOBBERS_MAX: usize = 200;
 
 /// Read-only view of the world for the parallel fan-out.
 struct FanCtx<'a> {
@@ -309,7 +292,6 @@ struct FanCtx<'a> {
     chat_idx: &'a [u32],
     chats: &'a [String],
     recs: &'a [[u8; STATE_RECORD]],
-    bob: &'a [(i8, i8)],
     grid: &'a Grid,
     bcast: &'a Arc<Vec<u8>>,
     udp: bool,
@@ -320,14 +302,13 @@ struct FanCtx<'a> {
     hist_y: &'a [Vec<f32>; 5],
     joined: &'a [u32],
     retired: &'a [(u32, u32, u32)],
-    any_bob: bool,
     simd: bool,
 }
 
 impl World {
-    pub fn new(frenzy_seed: u64, map: TerrainMap) -> Self {
-        let big = HotspotPath::new(frenzy_seed, &map);
-        let mut rng = SplitMix64(frenzy_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ now_nanos());
+    pub fn new(hotspot_seed: u64, map: TerrainMap) -> Self {
+        let big = HotspotPath::new(hotspot_seed, &map);
+        let mut rng = SplitMix64(hotspot_seed ^ 0xA5A5_5A5A_DEAD_BEEF ^ now_nanos());
         let opp_seed = rng.next_u64() as u32;
         World {
             tick: 0,
@@ -339,7 +320,6 @@ impl World {
             ys: Vec::new(),
             states: Vec::new(),
             prev_states: Vec::new(),
-            bob: Vec::new(),
             move_seq: Vec::new(),
             names: Vec::new(),
             layers: Vec::new(),
@@ -360,11 +340,9 @@ impl World {
             hist_x: Default::default(),
             hist_y: Default::default(),
             retired: Vec::new(),
-            event: None,
             riders: Vec::new(),
-            any_bob: false,
             busy: (0, 0, 0),
-            fan: fan::Cfg { stagger: true, by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false },
+            fan: fan::Cfg { by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false },
             next_id: 1,
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
@@ -388,8 +366,6 @@ impl World {
             udp: false,
             release: None,
             pace: None,
-            lean: false,
-            no_bob: false,
         }
     }
 
@@ -412,7 +388,6 @@ impl World {
             self.ys.push(0.0);
             self.states.push(0);
             self.prev_states.push(0);
-            self.bob.push((0, 0));
             self.move_seq.push(0);
             self.names.push(String::new());
             self.layers.push(0);
@@ -441,7 +416,6 @@ impl World {
         self.ys[slot] = y;
         self.states[slot] = pack_flags(0, ACT_IDLE);
         self.prev_states[slot] = self.states[slot];
-        self.bob[slot] = (0, 0);
         self.move_seq[slot] = 0;
         self.names[slot] = name;
         self.layers[slot] = terrain::LAYER_FOOT;
@@ -470,7 +444,6 @@ impl World {
         end(ev, a);
         self.send_company(slot);
         self.send_energy(slot);
-        self.send_event(Some(slot));
         self.send_staff(slot);
     }
 
@@ -671,8 +644,8 @@ impl World {
     fn simulate(&mut self) {
         let tick = self.tick;
         // movement: Core movement is 5 units a tick, except into a
-        // cell the map doesn't allow on your layer (Tidepool: water on foot,
-        // land in a boat), where you slide along the edge or stop
+        // cell the map doesn't allow on your layer (e.g. off the avenues in a car),
+        // where you slide along the edge or stop
         let (alive, dirs, layers, map) = (&self.alive, &self.dirs, &self.layers, &self.map);
         self.xs.iter_mut().zip(self.ys.iter_mut()).enumerate().for_each(|(slot, (x, y))| {
             let (dx, dy) = dirs[slot];
@@ -705,7 +678,7 @@ impl World {
     fn encode_and_grid(&mut self) {
         let n = self.alive.len();
         let tick = self.tick;
-        let (stagger, history, zsort) = (self.fan.stagger, self.fan.by_history, self.fan.zsort);
+        let (history, zsort) = (self.fan.by_history, self.fan.zsort);
         let Self { alive, ids, xs, ys, states, prev_states, recs, changed, chat_idx, joined, grid: gr, .. } = self;
         const NO_CELL: u32 = u32::MAX;
 
@@ -756,10 +729,8 @@ impl World {
         gr.py.resize(live, 0.0);
         gr.gid.resize(live, 0);
         gr.fl.resize(live, 0);
-        if stagger {
-            gr.rec.resize(live, [0; STATE_RECORD]);
-            gr.at.resize(n, NO_CELL);
-        }
+        gr.rec.resize(live, [0; STATE_RECORD]);
+        gr.at.resize(n, NO_CELL);
         // --zsort: feed the stable counting sort in sub-cell order, so each cell
         // lists its players by sub-cell, then slot (longer runs inside a circle)
         if zsort {
@@ -801,15 +772,11 @@ impl World {
                 f |= FL_FRESH;
             }
             gr.fl[k] = f;
-            if stagger {
-                gr.rec[k] = recs[i];
-                gr.at[i] = k as u32;
-            }
+            gr.rec[k] = recs[i];
+            gr.at[i] = k as u32;
         }
         gr.fresh_k.clear();
-        if stagger {
-            gr.fresh_k.extend(gr.fl.iter().enumerate().filter(|(_, f)| **f & FL_FRESH != 0).map(|(k, _)| k as u32));
-        }
+        gr.fresh_k.extend(gr.fl.iter().enumerate().filter(|(_, f)| **f & FL_FRESH != 0).map(|(k, _)| k as u32));
         if history && self.fan.simd {
             let t0 = tick.wrapping_sub(FAR_EVERY);
             let h0 = (t0 % 5) as usize;
@@ -830,7 +797,6 @@ impl World {
             self.hist_y[h].clear();
             self.hist_y[h].extend_from_slice(&self.ys);
         }
-        self.any_bob = self.bob.iter().any(|b| *b != (0, 0));
     }
 
     fn fanout(&mut self, stats: &NetStats) -> u64 {
@@ -856,7 +822,6 @@ impl World {
             chat_idx: &self.chat_idx,
             chats: &self.chats,
             recs: &self.recs,
-            bob: &self.bob,
             grid: &self.grid,
             bcast: &bcast,
             udp: self.udp,
@@ -866,7 +831,6 @@ impl World {
             hist_y: &self.hist_y,
             joined: &self.joined,
             retired: &self.retired,
-            any_bob: self.any_bob,
             simd: self.fan.simd,
         };
         let (peers, cfg) = (&self.peers, self.fan);
@@ -994,9 +958,7 @@ impl World {
 fn fan_one(v: usize, view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Vec<u8>>], cfg: fan::Cfg, stats: &NetStats) -> u64 {
     TL.with(|tl| {
         let tl = &mut *tl.borrow_mut();
-        if !cfg.stagger {
-            build_view(v, view, c, tl);
-        } else if let (true, Peer::Udp(s)) = (cfg.direct, peer) {
+        if let (true, Peer::Udp(s)) = (cfg.direct, peer) {
             let mut dg = crate::udp::Dgrams::new(c.tick);
             fan::build_any(cfg, v, view, c, tl, &mut dg);
             let n = crate::udp::send_tick_direct(s, &view.events, bchunks, &view.out, dg, c.tick, stats);
@@ -1056,157 +1018,6 @@ fn deliver(view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Vec<u8>>], s
     n
 }
 
-fn build_view(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl) {
-    let n = c.alive.len();
-    if tl.stamp.len() < n {
-        tl.stamp.resize(n, 0);
-    }
-    tl.gen = tl.gen.wrapping_add(2);
-    if tl.gen < 2 {
-        tl.stamp.iter_mut().for_each(|s| *s = 0);
-        tl.gen = 2;
-    }
-    let was = (tl.gen as u64) << 32;
-    let kept = ((tl.gen + 1) as u64) << 32;
-    for &(idx, id) in &view.vis {
-        tl.stamp[idx as usize] = was | id as u64;
-    }
-    tl.sends.clear();
-    tl.enters.clear();
-    tl.chat_from.clear();
-    view.vis_new.clear();
-
-    let (vx, vy) = (c.xs[v], c.ys[v]);
-    let tick = c.tick;
-    const R: f32 = AOI_KEEP;
-    let (_, y0) = cell_xy(0.0, (vy - R).max(0.0));
-    let (_, y1) = cell_xy(0.0, (vy + R).max(0.0));
-    let g = c.grid;
-    for gy in y0..=y1 {
-        // nearest vertical distance from the viewer to this row of cells
-        let (top, bot) = (gy as f32 * CELL, (gy + 1) as f32 * CELL);
-        let dy = if vy < top { top - vy } else if vy > bot { vy - bot } else { 0.0 };
-        if dy > R {
-            continue;
-        }
-        let w = (R * R - dy * dy).sqrt() + 0.01;
-        let (x0, _) = cell_xy((vx - w).max(0.0), 0.0);
-        let (x1, _) = cell_xy((vx + w).max(0.0), 0.0);
-        let row = gy * GRID;
-        // whole row segment is contiguous in the grid arrays
-        let a = g.start[row + x0] as usize;
-        let b = g.start[row + x1 + 1] as usize;
-        let (items, px, py, gid, fl) = (&g.items[a..b], &g.px[a..b], &g.py[a..b], &g.gid[a..b], &g.fl[a..b]);
-        for k in 0..items.len() {
-            // everything here is read in order from the grid, except one
-            // stamp per player in range
-            let dx = px[k] - vx;
-            let dy = py[k] - vy;
-            let d2 = dx * dx + dy * dy;
-            if d2 > AOI_KEEP * AOI_KEEP {
-                continue;
-            }
-            let q = items[k] as usize;
-            if q == v {
-                continue;
-            }
-            let id = gid[k];
-            let seen = tl.stamp[q] == was | id as u64;
-            if !seen && d2 > AOI * AOI {
-                continue;
-            }
-            tl.stamp[q] = kept | id as u64;
-            view.vis_new.push((q as u32, id));
-            let f = fl[k];
-            if !seen {
-                tl.enters.push(q as u32);
-                tl.sends.push(q as u32);
-            } else if d2 <= NEAR * NEAR || f & (FL_CHANGED | FL_DUE) != 0 {
-                tl.sends.push(q as u32);
-            }
-            if f & FL_CHAT != 0 && d2 <= AOI * AOI {
-                tl.chat_from.push(q as u32);
-            }
-        }
-    }
-    if c.chat_idx[v] != NONE {
-        tl.chat_from.push(v as u32);
-    }
-
-    let out = &mut view.out;
-    for &q in &tl.enters {
-        let q = q as usize;
-        let a = begin(out, S_INFO);
-        out.u32(c.ids[q]).str(&c.names[q]);
-        end(out, a);
-    }
-    {
-        // over UDP each STATE frame must fit in a datagram
-        // (over UDP the packer splits STATE frames to fit datagrams)
-        let (st, per) = if c.udp { (&mut view.unrel, STATE_MAX_RECORDS) } else { (&mut *out, STATE_MAX_RECORDS) };
-        for chunk in tl.sends.chunks(per) {
-            let a = begin(st, S_STATE);
-            st.u32(tick).u16(chunk.len() as u16);
-            for &q in chunk {
-                st.extend_from_slice(&c.recs[q as usize]);
-            }
-            end(st, a);
-        }
-        // Tidepool extension: bobbers of the players just sent
-        tl.bobs.clear();
-        for &q in &tl.sends {
-            let b = c.bob[q as usize];
-            if b != (0, 0) {
-                tl.bobs.push((c.ids[q as usize], b));
-            }
-        }
-        for chunk in tl.bobs.chunks(BOBBERS_MAX) {
-            let a = begin(st, S_BOBBERS);
-            st.u32(tick).u16(chunk.len() as u16);
-            for &(id, (bx, by)) in chunk {
-                st.u32(id).i8(bx).i8(by);
-            }
-            end(st, a);
-        }
-    }
-    // leaves: anything visible last tick that isn't kept
-    let mut leaves_at = usize::MAX;
-    let mut nleave = 0usize;
-    for &(idx, id) in &view.vis {
-        let i = idx as usize;
-        let still = tl.stamp[i] == kept | id as u64;
-        if !still {
-            if leaves_at == usize::MAX || nleave == if c.udp { LEAVE_UDP_IDS } else { LEAVE_MAX_IDS } {
-                if leaves_at != usize::MAX {
-                    patch_count(out, leaves_at, nleave);
-                    end(out, leaves_at);
-                }
-                leaves_at = begin(out, S_LEAVE);
-                out.u32(tick).u16(0);
-                nleave = 0;
-            }
-            out.u32(id);
-            nleave += 1;
-        }
-    }
-    if leaves_at != usize::MAX {
-        patch_count(out, leaves_at, nleave);
-        end(out, leaves_at);
-    }
-    for &q in &tl.chat_from {
-        let q = q as usize;
-        let a = begin(out, S_CHAT);
-        out.u32(c.ids[q]).str(&c.chats[c.chat_idx[q] as usize]);
-        end(out, a);
-    }
-    let te = if c.udp { &mut view.unrel } else { &mut *out };
-    let a = begin(te, S_TICK_END);
-    te.u32(tick).u32(c.move_seq[v]).f32(vx).f32(vy).u8(c.states[v]).u8(c.layers[v]);
-    end(te, a);
-    std::mem::swap(&mut view.vis, &mut view.vis_new);
-}
-
-/// LEAVE count sits after the u16 len, u8 op and u32 tick.
 fn patch_count(out: &mut [u8], at: usize, n: usize) {
     out[at + 7..at + 9].copy_from_slice(&(n as u16).to_le_bytes());
 }
@@ -1245,10 +1056,7 @@ struct Prof {
     bytes: u64,
 }
 
-pub(crate) use company::admin;
-
-/// `admin` is `None` unless the server started with --admin (see admin.rs).
-pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>, mut admin: Option<admin::Link>) {
+pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
     let mut scratch = Vec::new();
     let start = Instant::now();
     let mut next = start;
@@ -1262,9 +1070,6 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>, mut admi
     loop {
         let t0 = Instant::now();
         crate::udp::set_tick_start(now_nanos());
-        if let Some(a) = admin.as_mut() {
-            a.tick(&mut w);
-        }
         w.drain(&ios, &mut scratch);
         w.sweep_pending();
         w.simulate();
@@ -1340,7 +1145,7 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>, mut admi
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes bob/info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,

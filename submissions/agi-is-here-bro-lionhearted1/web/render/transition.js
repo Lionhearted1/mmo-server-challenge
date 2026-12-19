@@ -24,7 +24,7 @@ let live = null;
 
 const hash = n => { n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); n ^= n >>> 13; n = Math.imul(n, 0xc2b2ae35); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
 const ease = p => p < 0 ? 0 : p > 1 ? 1 : p * p * (3 - 2 * p);
-function reduced() { try { return !!JSON.parse(localStorage.getItem('seriesagi.settings') || '{}').reduceMotion; } catch { return false; } }
+function reduced() { try { return !!JSON.parse(localStorage.getItem('agiisherebro.settings') || '{}').reduceMotion; } catch { return false; } }
 
 /** Draws one frame of a wipe at time t (seconds) on a canvas of W x H blocks. Pure, so previews can step through it.
  *  vs (duel only, optional): { a, b } racers, each { img, sx, sy, sw, sh, name }: a sprite frame to draw and a name. */
