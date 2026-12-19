@@ -2,7 +2,7 @@
 // crowd, a scoreboard, two racing lanes and confetti, plus a DOM typing panel (crisp text, real keyboard input).
 // Display only; the game client owns matchmaking, the seed/passage and the result:
 //   const duel = new DuelUI({ game, base: 'assets/' });
-//   duel.start({ me: { name, rank, p }, opp: { name, rank, p }, text });     // p = look id (looks.js); countdown 3-2-1, then typing
+//   duel.start({ me: { name, rank, p }, opp: { name, rank, p }, text, lp: { win, lose } });     // p = look id (looks.js); countdown 3-2-1, then typing
 //   duel.setOpponent(chars, wpm)                                             // from the server
 //   duel.addEventListener('progress' | 'finish', e => e.detail)               // { chars, errors, wpm, acc, ms }
 //   duel.addEventListener('help', ...)                                       // the panel's "?" button: showTutorial(ui, 'duel', { force: true })
@@ -105,7 +105,7 @@ export class DuelUI extends EventTarget {
   constructor({ game }) {
     super(); this.game = game; const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     this.el = document.createElement('div'); this.el.className = 'du'; this.el.style.display = 'none';
-    this.el.innerHTML = `<div class="du-txt"></div><div class="du-stats"><span>WPM <b class="w">0</b></span><span>ACC <b class="a">100%</b></span><span>TIME <b class="t">0.0s</b></span><button class="du-help" title="How to play" aria-label="How to play">?</button></div><input class="du-in" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+    this.el.innerHTML = `<div class="du-txt"></div><div class="du-stats"><span>WPM <b class="w">0</b></span><span>ACC <b class="a">100%</b></span><span>TIME <b class="t">0.0s</b></span><span class="du-lp"></span><button class="du-help" title="How to play" aria-label="How to play">?</button></div><input class="du-in" autocomplete="off" autocapitalize="off" spellcheck="false">`;
     document.body.appendChild(this.el); this.txt = this.el.querySelector('.du-txt'); this.inp = this.el.querySelector('.du-in');
     this.el.addEventListener('mousedown', e => { e.preventDefault(); this.inp.focus(); });
     this.inp.addEventListener('keydown', e => e.stopPropagation()); this.inp.addEventListener('keyup', e => e.stopPropagation());
@@ -114,7 +114,8 @@ export class DuelUI extends EventTarget {
   }
   get scene() { return this.game.scene.getScene('DuelScene'); }
   get isTyping() { return this.el.style.display !== 'none'; }
-  start({ me, opp, text: passage }) {
+  start({ me, opp, text: passage, lp = null }) {
+    this.el.querySelector('.du-lp').innerHTML = lp && (lp.win || lp.lose) ? `AT STAKE <b style="color:#63c74d">+${lp.win}</b> / <b style="color:#ff706d">-${lp.lose}</b> LP` : '';
     this.text = passage; this.typed = ''; this.errors = 0; this.keys = 0; this.t0 = 0; this.oppChars = 0; this.oppWpm = 0; this.finished = false; this.streak = 0;
     if (!this.game.scene.getScene('DuelScene')) this.game.scene.add('DuelScene', DuelScene);
     this.game.scene.start('DuelScene', { racers: [me, opp] }); this.el.style.display = ''; this.inp.value = ''; this.render(); this.inp.disabled = true;
