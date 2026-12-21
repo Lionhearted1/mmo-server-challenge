@@ -22,7 +22,7 @@ import { DemoDay } from './festival.js';
 import { bob } from './ambient.js';
 import { lookTexture } from './looks.js';
 import { Traffic, AirTraffic } from './traffic.js';
-import { RideLayer, rideState, rideStops, ridesPlanFor, rideReady } from './rides.js';
+import { RideLayer, rideState, rideStops, ridesPlanFor, rideReady, sparkle } from './rides.js';
 import { memePop, overlaps } from './memes.js';
 import { cityAudio } from './cityaudio.js';
 export const VIEW_UNITS = 320;           // world units across the shorter side at zoom 1
@@ -173,9 +173,16 @@ export class CityScene extends Phaser.Scene {
       const i = this.oppSprites.length, s = this.add.image(0, 0, 'atlas', 'icon_vc').setOrigin(0.5, 1).setInteractive();
       s.on('pointerdown', () => this.events.emit('opp-click', i)); this.oppSprites.push(s);
     }
+    const hot = this._hot;
     this.oppSprites.forEach((s, i) => {
       const o = this._opps[i]; s.setVisible(!!o); if (!o) return;
-      const x = Math.round(o.x * K), y = Math.round(o.y * K); s.setTexture('atlas', OPP_ICON[o.kind] || 'icon_vc').setPosition(x, y - 4 + bob(t, o.x)).setDepth(y).setAlpha(o.taken ? 0.35 : 1);
+      const x = Math.round(o.x * K), y = Math.round(o.y * K), markerY = y - 4 + bob(t, o.x);
+      s.setTexture('atlas', OPP_ICON[o.kind] || 'icon_vc').setPosition(x, markerY).setDepth(y).setAlpha(o.taken ? 0.35 : 1);
+      if (hot && !o.taken && (o.kind === 'vc' || o.kind === 'raid') && (o.x - hot.x) ** 2 + (o.y - hot.y) ** 2 <= hot.r ** 2) {
+        const center = markerY - s.height / 2;
+        g.lineStyle(1, 0xfdbe53, 0.35 + 0.12 * Math.sin(t * 4 + o.x)).strokeCircle(x, center, 11);
+        sparkle(g, x, center, t, (o.x + o.y * 7) % 97, true);
+      }
     });
     if (this._grid) this.drawGrid(cam.worldView); else this.gridG.clear();
     this.gradeImg.setVisible(this._grade && !this.gradeFX).setPosition(cam.worldView.centerX, cam.worldView.centerY).setDisplaySize(cam.worldView.width + 2, cam.worldView.height + 2);

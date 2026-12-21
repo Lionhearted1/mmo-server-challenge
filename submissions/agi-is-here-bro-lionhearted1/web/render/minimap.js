@@ -1,9 +1,9 @@
 // Minimap, drawn in the browser from the fixed city plan. The stylised map (flat areas, light road
 // lines, soft building blocks) is rendered once to an offscreen canvas; each frame only blits it and draws the markers.
 //   const mm = new Minimap(plan, canvas);
-//   mm.draw({ me: {x, y, dir}, players: [{x, y, flags}], opps: [{x, y, kind: 'vc'|'raid'|'talent', taken}],
+//   mm.draw({ me: {x, y, dir, vehicle}, players: [{x, y, flags}], opps: [{x, y, kind: 'vc'|'raid'|'talent', taken}],
 //             hotspot: {x, y, r}, jumpIn: 23, full: false, t, font,
-//             flights: [{x, y, heading}],   aircraft in the air (rides.js); me.flying + me.heading draws you as one
+//             flights: [{x, y, heading}],   aircraft in the air; me.vehicle is the marker for the ride you are aboard
 //             pick: { x, y, name, at: {x, y}, mode: 'drive'|'fly', path: [{x, y}], car: bool, note } }
 // Drop-off picker (full map): the game turns a tap with mm.toWorld into a spot, passes it through rides.js dropPoint
 // and draws it as `pick` (path: roadPath for a car, to preview the route; car: false greys out CAR with `note`). A pin
@@ -88,6 +88,18 @@ function planeIcon(ctx, x, y, heading, k = 1, fill = '#ffffff') {      // a litt
   ctx.lineTo(-7.5, -3.5); ctx.lineTo(-6.5, 0); ctx.lineTo(-7.5, 3.5); ctx.lineTo(-6.5, 3.5); ctx.lineTo(-5, 1.5); ctx.lineTo(-2, 1.5); ctx.lineTo(-3, 6); ctx.lineTo(-1, 6); ctx.lineTo(1, 1.5); ctx.closePath();
   ctx.strokeStyle = C.frame; ctx.lineWidth = 2.5 / k; ctx.stroke(); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
 }
+function vehicleIcon(ctx, x, y, vehicle, size, fill) {
+  if (vehicle.fly) {
+    planeIcon(ctx, x, y, vehicle.heading ?? 6, size, fill);
+    return;
+  }
+  ctx.save(); ctx.translate(x, y); ctx.rotate(DIR[vehicle.dir] ?? 0); ctx.scale(size, size);
+  ctx.fillStyle = C.frame; ctx.fillRect(-8, -5, 16, 10);
+  ctx.fillStyle = fill; ctx.fillRect(-7, -4, 14, 8);
+  ctx.fillStyle = '#c0cbdc'; ctx.fillRect(1, -3, 3, 6);
+  ctx.fillStyle = C.gold; ctx.fillRect(6, -4, 1, 2); ctx.fillRect(6, 2, 1, 2);
+  ctx.restore();
+}
 function oppIcon(ctx, x, y, kind, taken, k = 1) {
   const s = 4 * k; ctx.globalAlpha = taken ? 0.35 : 1; ctx.fillStyle = C.frame;
   if (kind === 'raid') {                                            // rival office: a little building with a door
@@ -148,7 +160,7 @@ export class Minimap {
     for (const f of s.flights || []) { const [x, y] = P(f.x, f.y); if (x > -8 && y > -8 && x < w + 8 && y < h + 8) planeIcon(ctx, x, y, f.heading, 0.9); }
     for (const p of s.players || []) { const [x, y] = P(p.x, p.y); if (x > -4 && y > -4 && x < w + 4 && y < h + 4) dot(ctx, x, y, 2.5, CREST_COLOR[Math.min(4, (p.flags || 0) & 7)]); }
     if (s.hotspot) this.demoCorner(s, P, w, h, B, t);
-    if (me.flying) planeIcon(ctx, cx, cy, me.heading ?? 6, 1.2, C.gold);
+    if (me.vehicle) vehicleIcon(ctx, cx, cy, me.vehicle, 1.2, C.gold);
     else arrow(ctx, cx, cy, DIR[me.dir] ?? -Math.PI / 2, 7, C.gold);
     ctx.restore();
     ctx.strokeStyle = C.rim; ctx.lineWidth = 1; ctx.strokeRect(B - 0.5, B - 0.5, iw + 1, ih + 1);
@@ -199,7 +211,7 @@ export class Minimap {
     }
     if (s.hover) { const [x, y] = P(s.hover.x, s.hover.y); ctx.strokeStyle = C.text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 6, 0, 6.2832); ctx.stroke(); }
     this.pickRects = []; if (s.pick) this.pickRoute(s, P);
-    if (s.me) { const [x, y] = P(s.me.x, s.me.y); if (s.me.flying) planeIcon(ctx, x, y, s.me.heading ?? 6, 1.3, C.gold); else arrow(ctx, x, y, DIR[s.me.dir] ?? -Math.PI / 2, 9, C.gold); pill(ctx, 'YOU', x, y + 11, C.gold); }
+    if (s.me) { const [x, y] = P(s.me.x, s.me.y); if (s.me.vehicle) vehicleIcon(ctx, x, y, s.me.vehicle, 1.3, C.gold); else arrow(ctx, x, y, DIR[s.me.dir] ?? -Math.PI / 2, 9, C.gold); pill(ctx, 'YOU', x, y + 11, C.gold); }
     if (s.pick) this.pickCard(s, r, w);
     this.banner('CITY MAP', w / 2, Math.max(4, r.y - 36), s.font);
     this.compass(r.x + r.side - 26, r.y + 34);
@@ -285,11 +297,10 @@ export class Minimap {
       ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(px, py + 1, 4, 2, 0, 0, 6.2832); ctx.fill();
       ctx.fillStyle = C.frame; ctx.beginPath(); ctx.arc(px, y0, 7.5, Math.PI * 0.85, Math.PI * 0.15); ctx.lineTo(px, py + bob); ctx.closePath(); ctx.fill();
       ctx.fillStyle = C.red; ctx.beginPath(); ctx.arc(px, y0, 6, Math.PI * 0.85, Math.PI * 0.15); ctx.lineTo(px, py - 2 + bob); ctx.closePath(); ctx.fill(); dot(ctx, px, y0, 2, C.text); }
-    if (s.me) { const [x, y] = P(s.me.x, s.me.y); if (s.me.flying) planeIcon(ctx, x, y, s.me.heading ?? 6, 1.2, C.gold); else arrow(ctx, x, y, DIR[s.me.dir] ?? -Math.PI / 2, 8, C.gold); if (!s.car) pill(ctx, 'YOU', x, y + 10, C.gold); }
-    if (s.car) { const [x, y] = P(s.car.x, s.car.y);                  // the ride: a little car from above, or the aircraft
-      if (s.car.fly) planeIcon(ctx, x, y, s.car.heading ?? 6, 1.4, C.gold);
-      else { ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(DIR[s.car.dir] ?? 0);
-        ctx.fillStyle = C.frame; ctx.fillRect(-8, -5, 16, 10); ctx.fillStyle = C.red; ctx.fillRect(-7, -4, 14, 8); ctx.fillStyle = '#c0cbdc'; ctx.fillRect(1, -3, 3, 6); ctx.fillStyle = C.gold; ctx.fillRect(6, -4, 1, 2); ctx.fillRect(6, 2, 1, 2); ctx.restore(); }
+    if (s.me) { const [x, y] = P(s.me.x, s.me.y); if (s.me.vehicle) vehicleIcon(ctx, x, y, s.me.vehicle, 1.2, C.gold); else arrow(ctx, x, y, DIR[s.me.dir] ?? -Math.PI / 2, 8, C.gold); if (!s.car) pill(ctx, 'YOU', x, y + 10, C.gold); }
+    if (s.car) {
+      const [x, y] = P(s.car.x, s.car.y);
+      vehicleIcon(ctx, x, y, s.car, s.car.fly ? 1.4 : 1, s.car.fly ? C.gold : C.red);
     }
     ctx.strokeStyle = C.frame; ctx.lineWidth = 2; ctx.strokeRect(1, 1, w - 2, h - 2);
   }

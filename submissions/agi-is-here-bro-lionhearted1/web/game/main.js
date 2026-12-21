@@ -60,6 +60,8 @@ class App {
     };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
     this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.mapTag = document.getElementById('maptag'); this.promptEl = document.getElementById('prompt');
+    this.menuEl = document.getElementById('game-menu');
+    this.hud.bar.append(this.menuEl);
     this.pad = new HypePad(this, lookFromName);
     this.reset();
     this.wire();
@@ -144,7 +146,7 @@ class App {
   }
 
   gameUi(on) {
-    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.mapTag, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
+    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.mapTag, this.menuEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
     const inMinigame = ['PitchScene', 'PoachScene', 'DuelScene'].includes(this.minigame);
     this.pingEl.style.display = on || inMinigame ? '' : 'none';
     this.pingEl.classList.toggle('in-minigame', inMinigame);
@@ -279,6 +281,10 @@ class App {
     this.screens.addEventListener('settings', e => this.applySettings(e.detail));
     this.miniEl.addEventListener('click', () => this.toggleMap());
     this.mapTag.addEventListener('click', e => { e.currentTarget.blur(); this.toggleMap(); });
+    this.menuEl.addEventListener('click', () => {
+      this.keys.clear();
+      this.menu();
+    });
 
     addEventListener('keydown', e => this.keyDown(e));
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -456,6 +462,7 @@ class App {
     if (this.onTitle || this.chat.isTyping || this.hud.isTyping || this.duels.ui.isTyping || document.querySelector('.ui-back, .sc-title')) return;
     if (this.minigame) { if (e.key === 'Escape' && this.duels.active) this.duels.quit(); return; }
     const k = e.key.toLowerCase();
+    if (e.target === this.menuEl && (k === 'enter' || k === ' ' || k === 'tab')) return;
     if (k === 'enter') { e.preventDefault(); this.chat.open(); return; }
     if (k === 'tab') { e.preventDefault(); this.hud.toggle(); return; }
     if (k === 'm') return this.toggleMap();
@@ -525,10 +532,14 @@ class App {
     if (now - (this.pingShownAt || 0) > 500) { this.pingShownAt = now; this.showPing(now - this.tickAt); }
     const t = this.clock(now), k = 1 - Math.exp(-dt * 14), me = this.me;
     this.vehicleTime = smoothVehicleTime(this.vehicleTime, t, dt);
+    let vehicle = null;
     if (this.ride && rideReady(this.ride)) {
       const shown = rideState(this.ride, this.vehicleTime);
       this.autopilot(shown);
-      if (this.ride) { me.rx = shown.rider.x; me.ry = shown.rider.y; }
+      if (this.ride) {
+        me.rx = shown.rider.x; me.ry = shown.rider.y;
+        if (!shown.rider.visible) vehicle = { ...shown.vehicle, fly: this.ride.mode === 'fly' };
+      }
     }
     if (!this.ride) {
       this.steer();
@@ -555,7 +566,7 @@ class App {
       if (near) this.promptEl.textContent = near.kind ? 'E  RAID THE RIVAL OFFICE' : 'E  PITCH TO THE VCs';
     }
     const every = 1200, jumpIn = (every - this.serverTick() % every) * TICK_MS / 1000;
-    this.minimap.draw({ me: { x: me.rx, y: me.ry, dir: me.dir, flying: this.ride?.mode === 'fly' }, players: list.slice(1), hotspot: this.hot,
+    this.minimap.draw({ me: { x: vehicle?.x ?? me.rx, y: vehicle?.y ?? me.ry, dir: me.dir, vehicle }, players: list.slice(1), hotspot: this.hot,
       opps: this.opps.map(p => ({ x: p.x, y: p.y, kind: p.kind ? 'raid' : 'vc', taken: p.taken })), jumpIn, full: this.full, font: 'KenneyPixel', t: now / 1000 });
   }
 
