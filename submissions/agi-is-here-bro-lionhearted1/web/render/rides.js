@@ -21,6 +21,15 @@ import { CELL, N, AVES, VENUES, DISTRICTS, G, inBuilding } from './cityplan.js';
 import { K } from './assets.js';
 import { planDriveSteps, partAt, stopOf, standAt, setRideCarSpeed } from './ridesim.js';
 
+/** Keep vehicle animation moving forward through jitter in the server tick arrivals. */
+export function smoothVehicleTime(previous, target, dt) {
+  if (previous == null || target - previous > 1) return target;
+  const error = target - (previous + dt);
+  const rate = 1 + Math.max(-0.15, Math.min(0.15, error * 3));
+  // Limit extrapolation when the server clock stops advancing.
+  return Math.max(previous, Math.min(target + 0.1, previous + dt * rate));
+}
+
 export const MAX_RIDE_SPEED = 100;                // world units/s: the server's walking cap, never exceeded
 export let FLY_SPEED = MAX_RIDE_SPEED, DRIVE_SPEED = MAX_RIDE_SPEED;
 /** Ride speeds in world units/s, clamped to MAX_RIDE_SPEED. City traffic runs at 75 units/s so ride cars can keep clear of it. */
@@ -286,9 +295,9 @@ export class RideLayer {
       const st = rideState(ride, t); if (st.done || t < ride.startAt) continue; seen.add(ride.id);
       let s = this.pool.get(ride.id);
       if (!s) { s = { body: sc.add.image(0, 0, 'vehicles', 'sedan_red_right_0'), shadow: sc.add.image(0, 0, 'vehicles', 'jet_s0').setTint(0x1e1432), glow: sc.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD), stairs: sc.add.graphics() }; this.pool.set(ride.id, s); }
-      const v = st.vehicle, x = Math.round(v.x * K), y = Math.round(v.y * K), aura = auraFor(ride);
+      const v = st.vehicle, x = v.x * K, y = v.y * K, aura = auraFor(ride);
       if (ride.mode === 'fly') {
-        const lift = Math.round((v.alt || 0) * LIFT), high = v.alt > 0.05;
+        const lift = (v.alt || 0) * LIFT, high = v.alt > 0.05;
         s.body.setFrame(`${ride.type}_a${v.heading}_${spin}`).setOrigin(0.5).setPosition(x, y - 6 - lift).setAlpha(v.alpha).setDepth(high ? 1e5 - 5 : y + 2);
         s.shadow.setVisible(true).setFrame(`${ride.type}_s${v.heading}`).setPosition(x + 2 + lift * 0.3, y - 3).setAlpha((0.3 - v.alt * 0.12) * v.alpha).setDepth(high ? -3e5 : y + 1);
         if (['arrive', 'takeoff', 'land', 'depart'].includes(st.phase) && v.alt < 0.6) {          // rotor wash: a dust ring on the ground
@@ -304,12 +313,12 @@ export class RideLayer {
       } else {
         const frame = v.door && this.scene.textures.get('vehicles').has(`${ride.type}_${v.dir}_door`) ? `${ride.type}_${v.dir}_door` : `${ride.type}_${v.dir}_${!v.stopped && (st.phase === 'drive' || st.phase === 'arrive' || st.phase === 'leave') ? fr : 0}`;
         s.body.setFrame(frame).setAlpha(v.alpha); s.shadow.setVisible(false); s.stairs.clear();
-        if (v.dir === 'right' || v.dir === 'left') s.body.setOrigin(0.5, 1).setPosition(x, Math.round(y + 9));
+        if (v.dir === 'right' || v.dir === 'left') s.body.setOrigin(0.5, 1).setPosition(x, y + 9);
         else s.body.setOrigin(0.5, 0.5).setPosition(x, y);
         s.body.setDepth(s.body.y + (s.body.originY === 1 ? 0 : s.body.height / 2));
         s.glow.setVisible(!!aura).setPosition(x, y + 2).setDepth(s.body.depth - 0.1).setTint(AURA[aura] || 0xffffff).setScale(1.6, 0.8).setAlpha((0.4 + 0.15 * Math.sin(t * 4)) * v.alpha);
       }
-      if (aura) sparkle(g, x, ride.mode === 'fly' ? y - 6 - Math.round((v.alt || 0) * LIFT) : y - 4, t, ride.id, aura === 'gold');
+      if (aura) sparkle(g, x, ride.mode === 'fly' ? y - 6 - (v.alt || 0) * LIFT : y - 4, t, ride.id, aura === 'gold');
       const moment = st.phase === 'board' ? 'in' : st.phase === 'exit' ? 'out' : null, key = `${ride.id}|${ride.startAt}|${moment}`;
       if (aura && moment && !this.popped.has(key)) { this.popped.add(key); this.auraPop(x, y - 26, aura, ride.id === this.scene._me); }
     }

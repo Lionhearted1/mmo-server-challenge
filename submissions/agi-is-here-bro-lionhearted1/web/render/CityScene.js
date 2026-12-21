@@ -1,6 +1,6 @@
 // The world scene. The game client owns networking/state and calls these setters; the scene only draws.
 //   scene.setPlayers([{id, x, y, flags, name, look}])   x,y world units; flags & 7 = rank (0-4); look = 32-bit look id (looks.js,
-//     e.g. lookFromName(name)); facing/moving are derived from movement, unless the entry has face ('up'|'down'|'left'|'right')
+//     e.g. lookFromName(name)); facing/moving are derived from movement, unless the entry supplies face or disables walking
 //   scene.setRides([ride])   flights and car rides in progress (rides.js); while a ride runs, its player is drawn where
 //     the ride puts them (walking in, hidden aboard, hopping out), whatever position setPlayers gives
 //   scene.setMe(id)  scene.setHotspot(x, y, r)|null  scene.setOpportunities([{x, y, kind:'vc'|'raid'|'talent', taken}])
@@ -126,7 +126,9 @@ export class CityScene extends Phaser.Scene {
       const gx = goal.x * K, gy = goal.y * K, c = this._camAt;
       if (!c || Math.hypot(gx - c.x, gy - c.y) > 400) this._camAt = { x: gx, y: gy };
       else { const k = 1 - Math.exp(-14 * dt); c.x += (gx - c.x) * k; c.y += (gy - c.y) * k; }
-      cam.centerOn(Math.round(this._camAt.x), Math.round(this._camAt.y));
+      // While riding, follow in screen pixels to avoid stepping by a whole art pixel at high zoom.
+      const zoom = me?.ridingAs ? cam.zoom : 1;
+      cam.centerOn(Math.round(this._camAt.x * zoom) / zoom, Math.round(this._camAt.y * zoom) / zoom);
     }
     this.demo.set(this._hot); this.demo.update(t, dt); this.city.setFocus(me ? me.x * K : null, me ? me.y * K : null);
     this.city.update(cam.worldView, t);
@@ -134,10 +136,11 @@ export class CityScene extends Phaser.Scene {
     this.traffic.update(cam.worldView, now, this._hot, g, rideStops(this._rides, now)); this.sky.update(cam.worldView, now, g); this.shade?.update(cam.worldView, now);
     this.rideLayer.update(this._rides || [], now, g);
     for (const p0 of this._players) {
-      const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), x = Math.round(p.x * K), y = Math.round(p.y * K), dx = p.x - e.lx, dy = p.y - e.ly;
+      const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), dx = p.x - e.lx, dy = p.y - e.ly;
+      const x = p.ridingAs ? p.x * K : Math.round(p.x * K), y = p.ridingAs ? p.y * K : Math.round(p.y * K);
       if (dx || dy) { e.moveT = t; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'); e.lx = p.x; e.ly = p.y; }
       if (p.face) e.dir = p.face;
-      const moving = t - e.moveT < 0.15, rank = Math.min(4, (p.flags || 0) & 7);
+      const moving = p.walking !== false && t - e.moveT < 0.15, rank = Math.min(4, (p.flags || 0) & 7);
       const k = moving ? Math.floor(t * 8 + p.id * 0.37) % 4 : 0;          // 4-frame walk cycle (Ninja Adventure), frame 0 when idle
       const tex = lookTexture(this, p.look ?? p.id, rank);                   // rank outfit + headwear, the player's skin and hair
       if (e.spr.texture.key !== tex) e.spr.setTexture(tex);

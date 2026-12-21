@@ -1,11 +1,12 @@
-// Offline model of the web client's own-player prediction (old predict() in main.js vs ?smoothturn=1, replay.js)
+// Offline model of the web client's own-player prediction (legacy prediction vs replay.js)
 // against a 20 Hz server with network delay, as in crates/server/src/game.rs: a MOVE sets the direction, each tick
 // steps 5 units, TICK_END carries the tick, the last MOVE seq and the position.  Run: node web/test/replay.mjs
 import assert from 'node:assert/strict';
 import { Replay } from '../game/replay.js';
+import { smoothVehicleTime } from '../render/rides.js';
 const WORLD = 10000, SPEED = 100, TICK = 50;
 
-// old predict(), copied from web/game/main.js
+// Legacy client prediction, kept for comparison
 function predictOld(app, dt, now) {
   const me = app.me, [dx, dy] = app.sentDir;
   const ex = me.x - me.rx, ey = me.y - me.ry;
@@ -109,12 +110,27 @@ const me = { rx: 5000, ry: 5000 };
 for (let now = 100; now <= 2000; now += 20) stalled.step(me, 0.02, now, 1, 0);
 assert.ok(me.rx <= 5040.01, `prediction ran ahead during stall: ${me.rx}`);
 
-// An acknowledged stop eases the prediction back to the server position.
+// Release freezes the sprite immediately, including across an acknowledged stop within the tolerance.
 stalled.sent(2, 0, 0, 2010);
 stalled.step(me, 0.02, 2020, 0, 0);
 assert.ok(me.rx > 5035);
-stalled.ack(2, 5020, 5000, 2050, 100, 3);
+const releasedX = me.rx;
+stalled.ack(2, releasedX + 5, 5000, 2050, 100, 3);
 for (let now = 2050; now <= 3600; now += 20) stalled.step(me, 0.02, now, 0, 0);
+assert.equal(me.rx, releasedX);
+stalled.ack(2, 5020, 5000, 3650, 100, 4);
+stalled.step(me, 0.02, 3650, 0, 0);
 assert.equal(me.rx, 5020);
+// Render time stays monotonic through late and bursty ticks, then stops through a longer outage.
+let visual = null;
+for (const target of [10, 10.02, 9.99, 10.05, 10.08, 10.07, 10.1]) {
+  const next = smoothVehicleTime(visual, target, 1 / 60);
+  if (visual !== null) assert.ok(next > visual && next - visual < 0.02);
+  visual = next;
+}
+for (let i = 0; i < 90; i++) visual = smoothVehicleTime(visual, 10.1, 1 / 60);
+assert.ok(Math.abs(visual - 10.2) < 1e-9);
+assert.equal(smoothVehicleTime(visual, 12, 1 / 60), 12);
+
 console.log(failures ? `${failures} FAILED` : 'PASS');
 process.exit(failures ? 1 : 0);

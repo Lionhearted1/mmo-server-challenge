@@ -1,4 +1,4 @@
-// Own-player prediction that replays the moves the server hasn't caught up with yet (opt-in: ?smoothturn=1).
+// Own-player prediction that replays the moves the server hasn't caught up with yet.
 //
 // TICK_END says where the server had us after it applied MOVE `seq`. That position is about one round trip old:
 // the server keeps walking in the old direction until our newer MOVEs reach it. So the place to draw ourselves
@@ -69,17 +69,24 @@ export class Replay {
 
   /** move the drawn position (me.rx, me.ry) one frame: walk with the keys, ease out any error */
   step(me, dt, now, dx, dy) {
+    if (!dx && !dy) {
+      const s = this.server;
+      if (!s) return;
+      const gap = Math.hypot(s.x - me.rx, s.y - me.ry);
+      if (!this.log.length || gap > this.snap) { me.rx = s.x; me.ry = s.y; return; }
+      if (this.log.at(-1).seq !== s.seq) return;
+      // Keep the release position through normal tick and jitter error. Correct a larger mismatch in one frame.
+      const stopTolerance = 2 * this.speed * this.tickMs / 1000;
+      if (gap > stopTolerance) { me.rx = s.x; me.ry = s.y; }
+      return;
+    }
     const t = this.target(now);
     if (!t) return;
     if (Math.abs(t.x - me.rx) > this.snap || Math.abs(t.y - me.ry) > this.snap) { me.rx = t.x; me.ry = t.y; return; }
-    const moving = dx || dy;
-    // Hold the release position until the server acknowledges the stop, then ease toward it.
-    if (!moving && this.log.at(-1)?.seq !== this.server.seq) return;
-    if (!moving && Math.hypot(t.x - me.rx, t.y - me.ry) < 0.1) { me.rx = t.x; me.ry = t.y; return; }
     const [ux, uy] = unit(dx, dy);
     const walkTime = Math.max(0, Math.min(dt, (this.horizon() - now) / 1000 + dt));
     me.rx += ux * this.speed * walkTime; me.ry += uy * this.speed * walkTime;
-    const k = 1 - Math.exp(-dt * (moving ? this.settle : this.settle / 2));
+    const k = 1 - Math.exp(-dt * this.settle);
     me.rx += (t.x - me.rx) * k; me.ry += (t.y - me.ry) * k;
     me.rx = Math.min(this.world, Math.max(0, me.rx)); me.ry = Math.min(this.world, Math.max(0, me.ry));
   }
