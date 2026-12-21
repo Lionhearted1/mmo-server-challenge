@@ -139,7 +139,7 @@ export class CityScene extends Phaser.Scene {
       const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), dx = p.x - e.lx, dy = p.y - e.ly;
       const x = p.ridingAs ? p.x * K : Math.round(p.x * K), y = p.ridingAs ? p.y * K : Math.round(p.y * K);
       if (dx || dy) { e.moveT = t; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'); e.lx = p.x; e.ly = p.y; }
-      if (p.face) e.dir = p.face;
+      if (p.face && !p.ridingAs) e.dir = p.face;
       const moving = p.walking !== false && t - e.moveT < 0.15, rank = Math.min(4, (p.flags || 0) & 7);
       const k = moving ? Math.floor(t * 8 + p.id * 0.37) % 4 : 0;          // 4-frame walk cycle (Ninja Adventure), frame 0 when idle
       const tex = lookTexture(this, p.look ?? p.id, rank);                   // rank outfit + headwear, the player's skin and hair

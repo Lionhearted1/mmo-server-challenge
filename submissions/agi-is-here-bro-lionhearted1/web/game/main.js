@@ -29,7 +29,7 @@ import { Replay } from './replay.js';
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 }, LAND_NEAR = 24;
 const HQ_ROOMS = ['basement', 'cafe', 'cowork', 'penthouse', 'volcano'], STAFF = ['intern', 'dev', 'prompt', 'hr'];
-const WORLD = 10000, TICK_MS = 50, SPEED = 100;
+const WORLD = 10000, TICK_MS = 50, SPEED = 100, RECENT_FACES = 512;
 const COLD_EMAIL = ['Left on read.', 'A polite "not a fit right now".', 'They want a coffee chat!', 'A partner replied personally!', 'Term sheet energy!', 'A16-something wants a call!'];
 
 class App {
@@ -96,7 +96,7 @@ class App {
 
   reset() {
     this.me = { id: 0, x: 5000, y: 5000, rx: 5000, ry: 5000, flags: 0, name: '', look: 0, dir: 'down' };
-    this.ents = new Map(); this.co = { cash: 0, rp: 0, rank: 0, oppSeed: 0, earned: 0 }; this.tick = 0; this.tickAt = performance.now();
+    this.ents = new Map(); this.recentFaces = new Map(); this.co = { cash: 0, rp: 0, rank: 0, oppSeed: 0, earned: 0 }; this.tick = 0; this.tickAt = performance.now();
     this.hot = null; this.opps = []; this.taken = new Set(); this.keys = new Set(); this.moveSeq = 0; this.sentDir = [0, 0];
     this.replay.reset(); this.moveAt = null; this.rtt = 0; this.vehicleTime = null;
     this.minigame = null; this.active = null; this.useSeq = 0; this.full = false; this.lastAxis = 'x'; this.joy = null;
@@ -173,11 +173,27 @@ class App {
       for (const r of s.recs) {
         if (r.id === this.me.id) continue;
         const e = this.ents.get(r.id);
-        if (e) { e.x = r.x; e.y = r.y; e.flags = r.flags; if (Number.isNaN(e.rx)) { e.rx = r.x; e.ry = r.y; } }
-        else this.ents.set(r.id, { id: r.id, x: r.x, y: r.y, rx: r.x, ry: r.y, flags: r.flags, name: '' });
+        if (!e || Number.isNaN(e.rx)) {
+          // The first position on re-entry sets a baseline. The jump across the unseen area is not movement.
+          this.ents.set(r.id, { ...r, rx: r.x, ry: r.y, name: e?.name ?? '', face: this.recentFaces.get(r.id) });
+          this.recentFaces.delete(r.id);
+          continue;
+        }
+        const dx = r.x - e.x, dy = r.y - e.y;
+        if (dx || dy) e.face = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        e.x = r.x; e.y = r.y; e.flags = r.flags;
       }
     });
-    on('leave', l => l.ids.forEach(id => this.ents.delete(id)));
+    on('leave', l => {
+      for (const id of l.ids) {
+        const face = this.ents.get(id)?.face;
+        if (face) {
+          this.recentFaces.set(id, face);
+          if (this.recentFaces.size > RECENT_FACES) this.recentFaces.delete(this.recentFaces.keys().next().value);
+        }
+        this.ents.delete(id);
+      }
+    });
     on('info', i => { const e = this.ents.get(i.id); if (e) e.name = i.name; else this.ents.set(i.id, { id: i.id, x: 0, y: 0, rx: NaN, ry: NaN, flags: 0, name: i.name }); });
     on('tickEnd', t => {
       if (((t.tick - this.tick) | 0) < 0) return;
@@ -527,7 +543,7 @@ class App {
       // ease toward the server position, then land on it: the city animates walking for any change at all
       e.rx = Math.abs(e.x - e.rx) < 0.1 ? e.x : e.rx + (e.x - e.rx) * k;
       e.ry = Math.abs(e.y - e.ry) < 0.1 ? e.y : e.ry + (e.y - e.ry) * k;
-      list.push({ id: e.id, x: e.rx, y: e.ry, flags: e.flags, name: e.name, look: e.name ? lookFromName(e.name) : e.id % 4 });
+      list.push({ id: e.id, x: e.rx, y: e.ry, flags: e.flags, name: e.name, look: e.name ? lookFromName(e.name) : e.id % 4, face: e.face });
     }
     if (!this.minigame) {
       c.setPlayers(list);
