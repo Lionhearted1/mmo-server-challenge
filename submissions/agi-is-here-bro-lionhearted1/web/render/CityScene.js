@@ -62,7 +62,7 @@ export class CityScene extends Phaser.Scene {
   create() {
     createTextures(this); this.catalog = this.cache.json.get('catalog'); addSwayFrames(this, this.catalog);
     this.plan = buildCity(this.catalog);
-    const cam = this.cameras.main; cam.setBackgroundColor('#1d2b3a'); cam.setBounds(-64, -64, WORLD * K + 128, WORLD * K + 128);
+    const cam = this.cameras.main; cam.roundPixels = false; cam.setBackgroundColor('#1d2b3a'); cam.setBounds(-64, -64, WORLD * K + 128, WORLD * K + 128);
     this.scale.on('resize', () => { cam.setSize(this.scale.width, this.scale.height); this.fit(); }); this.fit();
     this.city = new CityRenderer(this, this.plan);
     this.demo = new DemoDay(this, this.city);
@@ -117,7 +117,12 @@ export class CityScene extends Phaser.Scene {
   update(time) {
     const t = time / 1000, dt = Math.min(0.1, t - this.lastT), cam = this.cameras.main, seen = new Set(), now = this._clock ? this._clock() : Date.now() / 1000;
     ridesPlanFor(this._rides, 4);                                 // car ride plans: a few milliseconds a frame (rides.js)
-    const riding = new Map(); for (const r of this._rides || []) { if (now < r.startAt || !rideReady(r)) continue; const st = rideState(r, now); if (!st.done) riding.set(r.id, st.rider); }
+    const riding = new Map();
+    for (const r of this._rides || []) {
+      if (now < r.startAt || !rideReady(r) || r.released) continue;
+      const st = rideState(r, now);
+      if (!st.done && (!st.droppedOff || r.id === this._me)) riding.set(r.id, st.rider);
+    }
     const ride = p => { const r = riding.get(p.id); return r ? { ...p, x: r.x, y: r.y - (r.hop || 0), ridingAs: r } : p; };
     const me = (p => p && ride(p))(this._players.find(p => p.id === this._me));
     this.lastT = t;
@@ -126,8 +131,8 @@ export class CityScene extends Phaser.Scene {
       const gx = goal.x * K, gy = goal.y * K, c = this._camAt;
       if (!c || Math.hypot(gx - c.x, gy - c.y) > 400) this._camAt = { x: gx, y: gy };
       else { const k = 1 - Math.exp(-14 * dt); c.x += (gx - c.x) * k; c.y += (gy - c.y) * k; }
-      // While riding, follow in screen pixels to avoid stepping by a whole art pixel at high zoom.
-      const zoom = me?.ridingAs ? cam.zoom : 1;
+      // Keep the city aligned to screen pixels so zoom doesn't magnify each camera step.
+      const zoom = cam.zoom;
       cam.centerOn(Math.round(this._camAt.x * zoom) / zoom, Math.round(this._camAt.y * zoom) / zoom);
     }
     this.demo.set(this._hot); this.demo.update(t, dt); this.city.setFocus(me ? me.x * K : null, me ? me.y * K : null);
@@ -139,8 +144,10 @@ export class CityScene extends Phaser.Scene {
       const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), dx = p.x - e.lx, dy = p.y - e.ly;
       const x = p.ridingAs ? p.x * K : Math.round(p.x * K), y = p.ridingAs ? p.y * K : Math.round(p.y * K);
       if (dx || dy) { e.moveT = t; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'); e.lx = p.x; e.ly = p.y; }
-      if (p.face && !p.ridingAs) e.dir = p.face;
-      const moving = p.walking !== false && t - e.moveT < 0.15, rank = Math.min(4, (p.flags || 0) & 7);
+      if (p.ridingAs) e.dir = p.ridingAs.dir;
+      else if (p.face) e.dir = p.face;
+      const moving = p.ridingAs ? p.ridingAs.walking : p.walking !== false && t - e.moveT < 0.15;
+      const rank = Math.min(4, (p.flags || 0) & 7);
       const k = moving ? Math.floor(t * 8 + p.id * 0.37) % 4 : 0;          // 4-frame walk cycle (Ninja Adventure), frame 0 when idle
       const tex = lookTexture(this, p.look ?? p.id, rank);                   // rank outfit + headwear, the player's skin and hair
       if (e.spr.texture.key !== tex) e.spr.setTexture(tex);
@@ -155,7 +162,6 @@ export class CityScene extends Phaser.Scene {
       const talk = this.bubbleFor(p.id, e, x, y);
       e.emo.setVisible(!!bub && !talk); if (bub && !talk) e.emo.setFrame(this.uiFrame(bub)).setPosition(x + 6, y - 14 + bob(t, p.id)).setDepth(y + 0.5);
       e.glow.setVisible(rank >= 4).setPosition(x, y - 8).setDepth(y - 0.4).setAlpha(0.35 + 0.15 * Math.sin(t * 3));
-      if (p.ridingAs) { e.dir = p.ridingAs.dir; e.moveT = t; }
       if (p.ridingAs && !p.ridingAs.visible) { e.spr.setVisible(false); e.crest.setVisible(false); e.sh.setVisible(false); e.emo.setVisible(false); e.glow.setVisible(false); e.talk?.setVisible(false); continue; }
       e.spr.setVisible(true); e.crest.setVisible(true); e.sh.setVisible(true);
       if (p.id === this._me) { const b = bob(t); g.fillStyle(0xfdbe53, 1).fillRect(x - 2, y - 33 + b, 5, 1).fillRect(x - 1, y - 32 + b, 3, 1).fillRect(x, y - 31 + b, 1, 1); }

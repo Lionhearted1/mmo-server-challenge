@@ -125,7 +125,7 @@ assert.equal(me.rx, 5020);
 let visual = null;
 for (const target of [10, 10.02, 9.99, 10.05, 10.08, 10.07, 10.1]) {
   const next = smoothVehicleTime(visual, target, 1 / 60);
-  if (visual !== null) assert.ok(next > visual && next - visual < 0.02);
+  if (visual !== null) assert.ok(next > visual && Math.abs((next - visual) * 60 - 1) <= 0.051);
   visual = next;
 }
 for (let i = 0; i < 90; i++) visual = smoothVehicleTime(visual, 10.1, 1 / 60);

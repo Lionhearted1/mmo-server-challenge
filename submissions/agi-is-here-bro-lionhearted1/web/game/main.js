@@ -23,7 +23,7 @@ import { HQScene } from '../render/HQScene.js';
 import { setDayLength } from '../render/shaders.js';
 import { EmoteBar } from '../render/emotes.js';
 import { MEMES } from '../render/memes.js';
-import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor, smoothVehicleTime } from '../render/rides.js';
+import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor, smoothVehicleTime, rideReady } from '../render/rides.js';
 import { Replay } from './replay.js';
 
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -69,7 +69,8 @@ class App {
     this.city.setNames({ near: 90, max: 12 });
     this.city.setClock(() => this.vehicleTime ?? this.clock());
     this.surge = installRideApp(this.hud, {
-      plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride, base: 'assets/',
+      plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride,
+      clock: () => this.vehicleTime ?? this.clock(), base: 'assets/',
       vehicles: () => this.cfg.rides.vehicles.map(v => ({ type: v.type, mode: v.mode, name: titleCase(v.type), fare: v.fare * 1000 })),
       places: () => [...(this.hot ? [{ name: 'Demo Day', x: this.hot.x, y: this.hot.y, tag: 'LIVE' }] : []), ...VENUES.map(v => ({ name: v.name, x: v.x, y: v.y }))],
     });
@@ -101,7 +102,7 @@ class App {
     this.replay.reset(); this.moveAt = null; this.rtt = 0; this.vehicleTime = null;
     this.minigame = null; this.active = null; this.useSeq = 0; this.full = false; this.lastAxis = 'x'; this.joy = null;
     this.pad.reset(); this.hud.set({ market: { scam: null } });
-    this.ride = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
+    this.ride = null; this.departingRide = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
   }
 
   // ------------------------------------------------------------ title and connection
@@ -524,13 +525,12 @@ class App {
     if (now - (this.pingShownAt || 0) > 500) { this.pingShownAt = now; this.showPing(now - this.tickAt); }
     const t = this.clock(now), k = 1 - Math.exp(-dt * 14), me = this.me;
     this.vehicleTime = smoothVehicleTime(this.vehicleTime, t, dt);
-    if (this.ride) {
-      this.autopilot();
-      if (this.ride) {
-        const at = rideState(this.ride, this.vehicleTime).rider;
-        me.rx = at.x; me.ry = at.y;
-      }
-    } else {
+    if (this.ride && rideReady(this.ride)) {
+      const shown = rideState(this.ride, this.vehicleTime);
+      this.autopilot(shown);
+      if (this.ride) { me.rx = shown.rider.x; me.ry = shown.rider.y; }
+    }
+    if (!this.ride) {
       this.steer();
       this.replay.step(me, dt, now, ...this.sentDir);
     }
@@ -604,8 +604,10 @@ class App {
 
   /** Rides drawn this frame: yours and everyone else's still running. */
   ridesNow(t) {
-    for (const [id, r] of this.others) if (t > rideEnd(r) + 1 || !this.ents.has(id)) this.others.delete(id);
-    return [...(this.ride ? [this.ride] : []), ...this.others.values()];
+    for (const [id, r] of this.others) if (!this.ents.has(id) || (rideReady(r) && t > rideEnd(r) + 1)) this.others.delete(id);
+    if (this.departingRide && (this.ride || t >= rideEnd(this.departingRide))) this.departingRide = null;
+    const own = this.ride ?? this.departingRide;
+    return [...(own ? [own] : []), ...this.others.values()];
   }
 
   // ------------------------------------------------------------ team
@@ -677,22 +679,24 @@ class App {
     this.prompting = false;
   }
 
-  /** Steer the real player toward where the ride animation puts the rider; land when both are done. */
-  autopilot() {
-    const r = this.ride, t = this.clock(), at = rideState(r, t).rider, me = this.me;
-    const ex = at.x - me.x, ey = at.y - me.y, d = Math.hypot(ex, ey);
-    let dx = 0, dy = 0;
-    if (d > 3) { dx = Math.round(ex / d * 8) / 8; dy = Math.round(ey / d * 8) / 8; }
-    if (dx !== this.sentDir[0] || dy !== this.sentDir[1]) { this.sentDir = [dx, dy]; this.net.move(++this.moveSeq, dx, dy); }
-    // land once close enough (network delay makes the last few units overshoot back and forth) and on a cell
-    // where walking is allowed, so the switch back to layer 0 can't be refused; never hold the player long
+  /** Follow the ride until the rider is out and close enough to take control on the ground. */
+  autopilot(shown) {
+    const r = this.ride, t = this.clock(), st = rideState(r, t), me = this.me;
+    const ex = st.rider.x - me.x, ey = st.rider.y - me.y, d = Math.hypot(ex, ey);
     const walkable = r.mode !== 'fly' || !this.walls?.[cellOf(me.y) * CITY_N + cellOf(me.x)];
-    if (t >= rideEnd(r) && ((d <= LAND_NEAR && walkable) || t > rideEnd(r) + 5)) {
+    if ((st.droppedOff && shown.droppedOff && d <= LAND_NEAR && walkable) || t > rideEnd(r) + 5) {
       this.stop();
       if (r.mode === 'fly') this.net.layer(++this.layerSeq, 0);
       this.net.rideEnd();
+      me.rx = me.x; me.ry = me.y; me.dir = shown.rider.dir;
+      r.released = true;
+      this.departingRide = r;
       this.ride = null;
+      return;
     }
+    let dx = 0, dy = 0;
+    if (d > 3) { dx = Math.round(ex / d * 8) / 8; dy = Math.round(ey / d * 8) / 8; }
+    if (dx !== this.sentDir[0] || dy !== this.sentDir[1]) { this.sentDir = [dx, dy]; this.net.move(++this.moveSeq, dx, dy); }
   }
 
   // ------------------------------------------------------------ HQ rooms (layout on the server; furniture fit is the scene's)
