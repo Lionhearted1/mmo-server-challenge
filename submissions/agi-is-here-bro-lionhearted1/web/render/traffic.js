@@ -128,11 +128,11 @@ export class Traffic {
       const glow = this.glows[n] || (this.glows[n] = this.scene.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD)); n++;
       spr.setVisible(true).setAlpha(alpha).setFrame(`${c.type}_${c.dir}_${fr}`);
       const w = spr.width, h = spr.height;
-      if (c.dir === 'right') spr.setOrigin(1, 1).setPosition(Math.round(c.x) + 1, Math.round(c.y + 9));     // wheels on the lane's lower edge
-      else if (c.dir === 'left') spr.setOrigin(0, 1).setPosition(Math.round(c.x) - 1, Math.round(c.y + 9));
-      else if (c.dir === 'down') spr.setOrigin(0.5, 1).setPosition(Math.round(c.x), Math.round(c.y));
-      else spr.setOrigin(0.5, 0).setPosition(Math.round(c.x), Math.round(c.y));
-      const sh = stops ? Math.round(yieldShift(c, stops) * CELL_PX * yieldSide(c.dir)) : 0;
+      if (c.dir === 'right') spr.setOrigin(1, 1).setPosition(c.x + 1, c.y + 9);     // wheels on the lane's lower edge
+      else if (c.dir === 'left') spr.setOrigin(0, 1).setPosition(c.x - 1, c.y + 9);
+      else if (c.dir === 'down') spr.setOrigin(0.5, 1).setPosition(c.x, c.y);
+      else spr.setOrigin(0.5, 0).setPosition(c.x, c.y);
+      const sh = stops ? yieldShift(c, stops) * CELL_PX * yieldSide(c.dir) : 0;
       if (sh) { if (c.dir === 'right' || c.dir === 'left') spr.y += sh; else spr.x += sh; }
       spr.setDepth(spr.y + (spr.originY === 1 ? 0 : h) - 0.2); void w;
       const tier = tierOf(c.type), cx = spr.x + (0.5 - spr.originX) * w, cy = spr.y + (0.5 - spr.originY) * h;
@@ -173,7 +173,7 @@ export class AirTraffic {
       const s = this.pool[n] || (this.pool[n] = { body: this.scene.add.image(0, 0, 'vehicles', 'jet_a0_0').setDepth(1e5 - 6),
         shadow: this.scene.add.image(0, 0, 'vehicles', 'jet_s0').setTint(0x1e1432).setAlpha(0.16).setDepth(-3e5),
         glow: this.scene.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD).setDepth(1e5 - 6.1) }); n++;
-      const tier = tierOf(a.type), x = Math.round(a.x), y = Math.round(a.y);
+      const tier = tierOf(a.type), x = a.x, y = a.y;
       s.body.setVisible(true).setFrame(`${a.type}_a${a.heading}_${spin}`).setPosition(x, y - SKY_LIFT);
       s.shadow.setVisible(true).setFrame(`${a.type}_s${a.heading}`).setPosition(x + 12, y - 2);
       s.glow.setVisible(tier >= 2).setPosition(x, y - SKY_LIFT).setTint(tier >= 3 ? 0xfdbe53 : 0x76e4ff).setScale(1.3).setAlpha(0.45 + 0.15 * Math.sin(t * 4));

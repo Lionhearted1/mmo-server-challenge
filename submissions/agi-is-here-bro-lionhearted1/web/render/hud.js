@@ -34,7 +34,7 @@ const CSS = base => `
 .hc{font:16px KenneyMini,monospace;color:#fff;-webkit-font-smoothing:none;image-rendering:pixelated;user-select:none}
 .hc .ico{display:inline-block;width:32px;height:32px;flex:none;background:url(${base}ui/icons.png) no-repeat;background-size:var(--sw) var(--sh);image-rendering:pixelated}
 .hc .ico.s{width:16px;height:16px;background-size:calc(var(--sw) / 2) calc(var(--sh) / 2)}
-.hc-bar{position:fixed;left:10px;top:10px;display:flex;gap:8px;flex-wrap:wrap;z-index:20}
+.hc-bar{position:fixed;left:10px;top:10px;display:flex;gap:8px;max-width:calc(100% - 20px);z-index:20}
 .hc-me{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 6px;background:rgba(38,43,68,.94);border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #52607c;cursor:pointer}
 .hc-me:hover{box-shadow:inset 0 0 0 2px #fdbe53} .hc-me .mid{min-width:150px}
 .hc-me .nm{display:flex;align-items:baseline;gap:6px;font:16px KenneyMini;color:#fff} .hc-me .nm .t{font:16px KenneyPixel}
@@ -109,6 +109,7 @@ const CSS = base => `
 .hc-card.lit{box-shadow:inset 0 0 0 2px #fdbe53} .hc-btn.on{background:#e38628} .hc-badge{padding:2px 6px;background:#3d5782;border:2px solid #3f2631;font:16px KenneyPixel;color:#84c669}
 .hc-empty{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:40px;color:#8b9bb4}
 .hc-row{display:flex;align-items:center;gap:6px;padding:3px 4px;background:#262b44;border:2px solid #3f2631;margin-bottom:4px} .hc-row .g{flex:1}
+@media (max-width:400px){.hc-me,.hc-me .mid{min-width:0}.hc-me .nm{overflow:hidden;white-space:nowrap}}
 @media (max-width:620px){.hc-mkt,.hc-hq,.hc-scam{grid-template-columns:1fr}.hc-tape{max-height:80px}.hc-chip{height:30px}.hc-chip .ico{width:24px;height:24px}}
 `;
 const CHART_LICENCE = new URL('../lib/LIGHTWEIGHT-CHARTS-LICENSE.txt', import.meta.url).href;
@@ -122,6 +123,8 @@ export class Hud extends EventTarget {
     fetch(base + 'ui/turfs.json').then(r => r.json()).then(j => this.turfAnims = j);
     const st = document.createElement('style'); st.textContent = CSS(base); document.head.appendChild(st);
     this.bar = el('div', 'hc hc-bar'); this.btn = el('button', 'hc hc-padbtn'); this.pad = el('div', 'hc hc-pad');
+    this.profile = el('div', 'hc-me'); this.profile.dataset.profile = ''; this.profile.title = 'Your profile';
+    this.bar.appendChild(this.profile);
     this.btn.innerHTML = '<i class="ico" data-i="desks"></i>HypePad <span class="hc-mini">TAB</span>'; this.btn.onclick = () => this.toggle();
     this.pad.innerHTML = `<i class="cam"></i><div class="hc-status"><span>HypeOS 2.0</span><span class="clk"></span><span><span class="ab" title="Credits">[?]</span><span class="x" title="Close (Esc)">[X]</span></span></div>
       <div class="hc-tabs">${[['shop', 'cash', 'SHOP'], ['market', 'up', 'MARKET'], ['hq', 'desks', 'HQ'], ['inv', 'book', 'ITEMS'], ['board', 'rp', 'TOP']].map(([k, i, t]) => `<button class="hc-tab" data-tab="${k}"><i class="ico s" data-i="${i}"></i>${t}</button>`).join('')}</div>
@@ -181,12 +184,12 @@ export class Hud extends EventTarget {
     if (!this.icons) return;
     const w = this.d.wallet, c = this.d.company;
     const ri = rankInfo(w.rp || 0, w.ranks || DEFAULT_RANKS), stars = Array.from({ length: ri.stars }, (_, k) => this.ico(k < ri.earned ? 'star' : 'star_off', true)).join('');
-    this.bar.innerHTML = `<div class="hc-me" data-profile title="Your profile">${this.ico('crest' + ri.rank)}
+    this.profile.innerHTML = `${this.ico('crest' + ri.rank)}
       <div class="mid"><div class="nm">${esc(w.name || 'You')}<span class="t" style="color:${CREST_COLOR[ri.rank]}">${esc(ri.title)}</span></div>
         <div class="st">${stars}<span class="hc-mini">${(w.rp ?? 0).toLocaleString('en-US')} ${POINTS.label}</span></div>
         <div class="xp"><i style="width:${ri.starPct}%;background:${CREST_COLOR[ri.rank]}"></i></div></div>
       <div class="res"><div>${this.ico('cash', true)}<b>${money(w.cash)}</b></div>${this.energyHtml(w)}<div>${this.ico('income', true)}<span class="up">+${money(c.income_per_min)}/m</span></div>
-        <div>${this.ico('employees', true)}<span>${c.desks_used ?? 0}/${c.desks ?? 0}</span></div></div></div>`;
+        <div>${this.ico('employees', true)}<span>${c.desks_used ?? 0}/${c.desks ?? 0}</span></div></div>`;
     for (const i of document.querySelectorAll('.hc [data-i]')) i.outerHTML = this.ico(i.dataset.i, i.classList.contains('s'));
     this.pad.querySelectorAll('.hc-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
     this.view();

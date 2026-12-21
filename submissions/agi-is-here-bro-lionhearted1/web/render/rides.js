@@ -8,8 +8,8 @@
 //        lands, you hop out, it flies off.
 // Drive: the car pulls up in the lane, (aura cars open their door), you get in, it drives the avenues in straight
 //        lines, stops, you get out onto the pavement, it drives off.
-//   rideState(ride, t) -> { phase, done, vehicle: { x, y, alt, heading (0-7, fly) | dir (drive), door, alpha },
-//                           rider: { x, y, visible, dir, hop } }          world units
+//   rideState(ride, t) -> { phase, done, droppedOff, vehicle: { x, y, alt, heading (0-7, fly) | dir (drive), door, alpha },
+//                           rider: { x, y, visible, dir, hop, walking } }          world units
 //   rideEnd(ride) -> seconds when it is over;  vehicleFor(mode, rank, look) -> type;  auraFor(ride) -> null | 'cyan' | 'gold'
 //   configureVehicles({ cars, planes, tiers })   which rank gets which vehicle (see VEHICLES below)
 //   configureRides({ flySpeed, driveSpeed })   world units/s, default and max 100 (the server's walking cap)
@@ -20,6 +20,16 @@
 import { CELL, N, AVES, VENUES, DISTRICTS, G, inBuilding } from './cityplan.js';
 import { K } from './assets.js';
 import { planDriveSteps, partAt, stopOf, standAt, setRideCarSpeed } from './ridesim.js';
+
+/** Keep vehicle animation moving forward through jitter in the server tick arrivals. */
+export function smoothVehicleTime(previous, target, dt) {
+  if (previous == null || target - previous > 1) return target;
+  const error = target - (previous + dt);
+  // Track small clock errors gradually so packet jitter doesn't visibly change vehicle speed.
+  const rate = 1 + Math.max(-0.05, Math.min(0.05, error));
+  // Limit extrapolation when the server clock stops advancing.
+  return Math.max(previous, Math.min(target + 0.1, previous + dt * rate));
+}
 
 export const MAX_RIDE_SPEED = 100;                // world units/s: the server's walking cap, never exceeded
 export let FLY_SPEED = MAX_RIDE_SPEED, DRIVE_SPEED = MAX_RIDE_SPEED;
@@ -176,7 +186,7 @@ const dir4 = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right
 /** Works on a car ride's plan for up to `budget` tries (see ridesim.js) and says whether it is ready. Call it each frame
  *  for the rides on screen so a hard plan is spread over a few frames; anything that needs the plan at once finishes it. */
 export function ridePlanStep(ride, budget = 4) {
-  if (ride._tl || ride.mode !== 'drive') return true;
+  if (rideReady(ride)) return true;
   const g = planGen(ride);
   for (let i = 0; i < budget; i++) { const r = g.next(); if (r.done) { ride._pl = r.value; return true; } }
   return false;
@@ -220,9 +230,11 @@ export function rideTimes(ride) {
 
 export function rideState(ride, t) {
   const P = plan_(ride), ph = P.tl.find(p => t < p.t1) || P.tl[P.tl.length - 1], u = clamp01((t - ph.t0) / ((ph.t1 - ph.t0) || 1)), done = t >= rideEnd(ride);
+  const walking = ph.name === 'board' || ph.name === 'exit';
+  const droppedOff = ph.name === 'depart' || ph.name === 'close2' || ph.name === 'leave';
   if (ride.mode === 'fly') {
     const { a, b, h } = P, A = { x: a.x, y: a.y - PARK }, B = { x: b.x, y: b.y - PARK };
-    const v = { x: A.x, y: A.y, alt: 0, heading: h, alpha: 1 }, r = { x: a.x, y: a.y, visible: true, dir: 'up', hop: 0 };
+    const v = { x: A.x, y: A.y, alt: 0, heading: h, alpha: 1 }, r = { x: a.x, y: a.y, visible: true, dir: 'up', hop: 0, walking };
     switch (ph.name) {
       case 'arrive': v.alt = 1 - ease(u); break;
       case 'board': r.x = lerp(a.x, A.x, u); r.y = lerp(a.y, A.y + 6, u); r.hop = Math.sin(u * Math.PI) * 6; r.visible = u < 0.95; break;
@@ -234,13 +246,13 @@ export function rideState(ride, t) {
         Object.assign(v, { x: B.x + off[0] * 220 * u * u, y: B.y + off[1] * 220 * u * u, alt: ease(u), alpha: 1 - u }); r.x = b.x; r.y = b.y; r.dir = 'down'; }
     }
     if (ph.name === 'takeoff' || ph.name === 'cruise' || ph.name === 'land') { r.x = v.x; r.y = v.y + 6; }   // aboard: where boarding ended, so the rider never jumps
-    return { phase: ph.name, done, vehicle: v, rider: r };
+    return { phase: ph.name, done, droppedOff, vehicle: v, rider: r };
   }
   const pl = P.pl, side = { right: [0, 1], left: [0, -1], down: [-1, 0], up: [1, 0] };   // pavement is on the right
   const d0 = pl.arrive.track.segs[0].dir, d1 = pl.dirE, A = P.A, end = P.E, door = tierOf(ride.type) >= 2;
   const out = { x: end.x + side[d1][0] * 50, y: end.y + side[d1][1] * 50 };
   const W = q => ({ x: q.x / K, y: q.y / K, dir: q.dir, stopped: !q.moving });
-  const v = { x: A.x, y: A.y, dir: d0, door: false, alpha: 1, stopped: true }, r = { x: ride.from.x, y: ride.from.y, visible: true, dir: d0, hop: 0 };
+  const v = { x: A.x, y: A.y, dir: d0, door: false, alpha: 1, stopped: true }, r = { x: ride.from.x, y: ride.from.y, visible: true, dir: d0, hop: 0, walking };
   switch (ph.name) {
     case 'arrive': {
       const q = partAt(pl.arrive, t), L = pl.arrive.track.len; Object.assign(v, W(q));
@@ -258,7 +270,7 @@ export function rideState(ride, t) {
     }
   }
   if (ph.name === 'drive' || ph.name === 'open2') { r.x = v.x; r.y = v.y; }
-  return { phase: ph.name, done, vehicle: v, rider: r };
+  return { phase: ph.name, done, droppedOff, vehicle: v, rider: r };
 }
 /** Ride cars standing in a lane at time t (pickups, drop-offs, waits at a light), for Traffic.update(..., stops):
  *  city cars coming up behind swing round them. [{ axis, line, dir, a0, a1, age }] in art px. */
@@ -286,9 +298,9 @@ export class RideLayer {
       const st = rideState(ride, t); if (st.done || t < ride.startAt) continue; seen.add(ride.id);
       let s = this.pool.get(ride.id);
       if (!s) { s = { body: sc.add.image(0, 0, 'vehicles', 'sedan_red_right_0'), shadow: sc.add.image(0, 0, 'vehicles', 'jet_s0').setTint(0x1e1432), glow: sc.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD), stairs: sc.add.graphics() }; this.pool.set(ride.id, s); }
-      const v = st.vehicle, x = Math.round(v.x * K), y = Math.round(v.y * K), aura = auraFor(ride);
+      const v = st.vehicle, x = v.x * K, y = v.y * K, aura = auraFor(ride);
       if (ride.mode === 'fly') {
-        const lift = Math.round((v.alt || 0) * LIFT), high = v.alt > 0.05;
+        const lift = (v.alt || 0) * LIFT, high = v.alt > 0.05;
         s.body.setFrame(`${ride.type}_a${v.heading}_${spin}`).setOrigin(0.5).setPosition(x, y - 6 - lift).setAlpha(v.alpha).setDepth(high ? 1e5 - 5 : y + 2);
         s.shadow.setVisible(true).setFrame(`${ride.type}_s${v.heading}`).setPosition(x + 2 + lift * 0.3, y - 3).setAlpha((0.3 - v.alt * 0.12) * v.alpha).setDepth(high ? -3e5 : y + 1);
         if (['arrive', 'takeoff', 'land', 'depart'].includes(st.phase) && v.alt < 0.6) {          // rotor wash: a dust ring on the ground
@@ -304,12 +316,12 @@ export class RideLayer {
       } else {
         const frame = v.door && this.scene.textures.get('vehicles').has(`${ride.type}_${v.dir}_door`) ? `${ride.type}_${v.dir}_door` : `${ride.type}_${v.dir}_${!v.stopped && (st.phase === 'drive' || st.phase === 'arrive' || st.phase === 'leave') ? fr : 0}`;
         s.body.setFrame(frame).setAlpha(v.alpha); s.shadow.setVisible(false); s.stairs.clear();
-        if (v.dir === 'right' || v.dir === 'left') s.body.setOrigin(0.5, 1).setPosition(x, Math.round(y + 9));
+        if (v.dir === 'right' || v.dir === 'left') s.body.setOrigin(0.5, 1).setPosition(x, y + 9);
         else s.body.setOrigin(0.5, 0.5).setPosition(x, y);
         s.body.setDepth(s.body.y + (s.body.originY === 1 ? 0 : s.body.height / 2));
         s.glow.setVisible(!!aura).setPosition(x, y + 2).setDepth(s.body.depth - 0.1).setTint(AURA[aura] || 0xffffff).setScale(1.6, 0.8).setAlpha((0.4 + 0.15 * Math.sin(t * 4)) * v.alpha);
       }
-      if (aura) sparkle(g, x, ride.mode === 'fly' ? y - 6 - Math.round((v.alt || 0) * LIFT) : y - 4, t, ride.id, aura === 'gold');
+      if (aura) sparkle(g, x, ride.mode === 'fly' ? y - 6 - (v.alt || 0) * LIFT : y - 4, t, ride.id, aura === 'gold');
       const moment = st.phase === 'board' ? 'in' : st.phase === 'exit' ? 'out' : null, key = `${ride.id}|${ride.startAt}|${moment}`;
       if (aura && moment && !this.popped.has(key)) { this.popped.add(key); this.auraPop(x, y - 26, aura, ride.id === this.scene._me); }
     }

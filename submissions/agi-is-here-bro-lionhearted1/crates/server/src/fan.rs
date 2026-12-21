@@ -68,6 +68,15 @@ pub struct Cfg {
     pub narrow: bool,
     pub direct: bool,
     pub cell_order: bool,
+    /// `--build-fast`: cheaper per-viewer building (same bytes): one fresh-joiner
+    /// cursor per ring scan / survey instead of a binary search per run, survey
+    /// leaves read in grid order (`gid`), the joiners met since the last survey
+    /// checked in their short list instead of scattered stamp reads, and each
+    /// viewer's datagram buffer sized from 4 ticks ago (no regrowth)
+    pub build_fast: bool,
+    /// `--info-table`: INFO frames pre-encoded once per player (at join) and
+    /// copied whole, instead of built from id + name for every viewer
+    pub info_table: bool,
 }
 
 impl Cfg {
@@ -114,6 +123,8 @@ impl Cfg {
             narrow: pick(arg, "--lists", "narrow", "wide", true),
             direct: pick(arg, "--pack", "direct", "copy", true),
             cell_order: pick(arg, "--order", "cell", "slot", false),
+            build_fast: std::env::args().any(|a| a == "--build-fast"),
+            info_table: std::env::args().any(|a| a == "--info-table"),
         }
     }
     pub fn describe(&self) -> String {
@@ -126,6 +137,7 @@ impl Cfg {
             if self.prefetch { "on" } else { "off" },
             if self.zsort { "on" } else { "off" }
         );
+        let tail = tail + if self.build_fast { ", build-fast on" } else { "" } + if self.info_table { ", info-table on" } else { "" };
         if self.by_viewer {
             let mode = if self.by_history { "history (leave at 150)" } else { "viewer" };
             return format!("fan {mode}, pack {}, {tail}", if self.direct { "direct" } else { "copy" });
@@ -136,6 +148,36 @@ impl Cfg {
             if self.direct { "direct" } else { "copy" },
             if self.cell_order { "cell" } else { "slot" }
         )
+    }
+}
+
+/// A player's INFO frame, pre-encoded at join (`--info-table`): one 32-byte
+/// row per slot, so a viewer copies the whole frame with one fixed-size copy.
+/// Names too long for a row leave it empty (length 0): built the old way.
+#[derive(Clone, Copy)]
+#[repr(C, align(32))]
+pub struct InfoRow(pub [u8; 32]);
+
+impl InfoRow {
+    pub const NONE: InfoRow = InfoRow([0; 32]);
+    pub fn new(id: u32, name: &str) -> InfoRow {
+        let mut f = Vec::with_capacity(32);
+        let a = begin(&mut f, S_INFO);
+        f.u32(id).str(name);
+        end(&mut f, a);
+        let mut r = InfoRow::NONE;
+        if f.len() <= 32 {
+            r.0[..f.len()].copy_from_slice(&f);
+        }
+        r
+    }
+    /// The frame's length in bytes (0: not in the table).
+    #[inline]
+    fn len(&self) -> usize {
+        match u16::from_le_bytes([self.0[0], self.0[1]]) as usize {
+            0 => 0,
+            n => n + 2,
+        }
     }
 }
 
@@ -329,11 +371,38 @@ fn finish<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut 
 
     let out = &mut view.out;
     let n0 = out.len();
-    for &q in &tl.enters {
-        let q = q as usize;
-        let a = begin(out, S_INFO);
-        out.u32(c.ids[q]).str(&c.names[q]);
-        end(out, a);
+    if !c.info.is_empty() {
+        let en = &tl.enters[..];
+        for (i, &q) in en.iter().enumerate() {
+            // rows are by slot (random): fetch a few enters ahead
+            if let Some(&p) = en.get(i + 8) {
+                pf(c.info.as_ptr().wrapping_add(p as usize));
+            }
+            let q = q as usize;
+            let row = &c.info[q];
+            let l = row.len();
+            out.reserve(32);
+            if l != 0 {
+                // SAFETY: reserve(32) left room for the whole row; only the frame's
+                // l bytes count as written
+                unsafe {
+                    let at = out.len();
+                    std::ptr::copy_nonoverlapping(row.0.as_ptr(), out.as_mut_ptr().add(at), 32);
+                    out.set_len(at + l);
+                }
+            } else {
+                let a = begin(out, S_INFO);
+                out.u32(c.ids[q]).str(&c.names[q]);
+                end(out, a);
+            }
+        }
+    } else {
+        for &q in &tl.enters {
+            let q = q as usize;
+            let a = begin(out, S_INFO);
+            out.u32(c.ids[q]).str(&c.names[q]);
+            end(out, a);
+        }
     }
     let n1 = out.len();
     let per = if c.udp { LEAVE_UDP_IDS } else { LEAVE_MAX_IDS };
@@ -527,6 +596,10 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
     let g = c.grid;
     if c.simd {
         let me = g.at[v] as usize;
+        // --build-fast: runs come in ascending grid order, so one cursor into
+        // fresh_k replaces a binary search per run
+        let fk = &g.fresh_k[..];
+        let mut fi = 0usize;
         rows(g, vx, vy, NEAR, |a, b| {
             let mut k0 = a;
             while k0 < b {
@@ -534,8 +607,15 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
                 let m = crate::simd::circle_mask(&g.px[k0..k1], &g.py[k0..k1], vx, vy, NEAR * NEAR);
                 crate::simd::for_runs(m, |s, e| {
                     let (ra, rb) = (k0 + s, k0 + e);
-                    let fi = g.fresh_k.partition_point(|&k| (k as usize) < ra);
-                    let fresh_in = g.fresh_k.get(fi).is_some_and(|&k| (k as usize) < rb);
+                    let fresh_in = if c.fast {
+                        if fk.get(fi).is_some_and(|&k| (k as usize) < ra) {
+                            fi += fk[fi..].partition_point(|&k| (k as usize) < ra);
+                        }
+                        fk.get(fi).is_some_and(|&k| (k as usize) < rb)
+                    } else {
+                        let fi = g.fresh_k.partition_point(|&k| (k as usize) < ra);
+                        g.fresh_k.get(fi).is_some_and(|&k| (k as usize) < rb)
+                    };
                     let plain = !(ra..rb).contains(&me) && !fresh_in;
                     if plain {
                         rs.recs(&g.rec[ra..rb]);
@@ -633,7 +713,8 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
         tl.gen32 = 2;
     }
     let known = tl.gen32;
-    let Tl { stamp32: stamp, enters, leaves, .. } = tl;
+    let Tl { stamp32: stamp, enters, leaves, nseen: kn, .. } = tl;
+    kn.clear();
     let (vx, vy) = (c.xs[v], c.ys[v]);
     let g = c.grid;
     let me = g.at[v] as usize;
@@ -646,6 +727,7 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
     view.fresh = false;
 
     // new joiners met since the last survey: still in view, or a leave
+    let mut any_known = false;
     for q in std::mem::take(&mut view.seen) {
         let q = q as usize;
         let (dx, dy) = (c.xs[q] - vx, c.ys[q] - vy);
@@ -653,8 +735,17 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             leaves.push(c.ids[q]);
         } else {
             stamp[q] = known;
+            any_known = true;
+            kn.push(q as u32);
         }
     }
+    // --build-fast: stamp[q] == known only for those, so with none skip the
+    // lookups, and with a few look in their list (no scattered stamp reads)
+    let chk = !c.fast || any_known;
+    let kn = &kn[..];
+    let few = c.fast && kn.len() <= 8;
+    let is_new = |q: usize| if few { !kn.contains(&(q as u32)) } else { stamp[q] != known };
+    let fast = c.fast;
     let was = |q: usize, (t0, x0, y0, _): (u32, f32, f32, f32)| -> bool {
         let h = (t0 % 5) as usize;
         if c.joined[q] > t0 || q >= c.hist_x[h].len() {
@@ -691,7 +782,8 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
         None => (-1.0, 0.0),
     };
 
-    let flush = |ra: usize, rb: usize, rs: &mut R, enters: &mut Vec<u32>| {
+    let mut fcur = 0usize;
+    let mut flush = |ra: usize, rb: usize, rs: &mut R, enters: &mut Vec<u32>| {
         if ra >= rb {
             return;
         }
@@ -702,10 +794,19 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             rs.recs(&g.rec[ra..rb]);
         }
         // a cell that was in view can still hold players who joined since
-        let from = g.fresh_k.partition_point(|&k| (k as usize) < ra);
+        let from = if fast {
+            // runs come in ascending grid order: one cursor
+            let fk = &g.fresh_k[..];
+            if fk.get(fcur).is_some_and(|&k| (k as usize) < ra) {
+                fcur += fk[fcur..].partition_point(|&k| (k as usize) < ra);
+            }
+            fcur
+        } else {
+            g.fresh_k.partition_point(|&k| (k as usize) < ra)
+        };
         for &k in g.fresh_k[from..].iter().take_while(|&&k| (k as usize) < rb) {
             let q = g.items[k as usize] as usize;
-            if k as usize != me && stamp[q] != known {
+            if k as usize != me && (!chk || is_new(q)) {
                 enters.push(q as u32);
             }
         }
@@ -728,14 +829,22 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
             while m != 0 {
                 let q = g.items[k0 + m.trailing_zeros() as usize] as usize;
                 m &= m - 1;
-                if stamp[q] != known {
+                if !chk || is_new(q) {
                     enters.push(q as u32);
                 }
             }
             let mut m = was_m & !now_m & !me_bit;
-            while m != 0 {
-                leaves.push(c.ids[g.items[k0 + m.trailing_zeros() as usize] as usize]);
-                m &= m - 1;
+            if fast {
+                // grid order: g.gid[k] == c.ids[g.items[k]], read in sequence
+                while m != 0 {
+                    leaves.push(g.gid[k0 + m.trailing_zeros() as usize]);
+                    m &= m - 1;
+                }
+            } else {
+                while m != 0 {
+                    leaves.push(c.ids[g.items[k0 + m.trailing_zeros() as usize] as usize]);
+                    m &= m - 1;
+                }
             }
             k0 = k1;
         }
@@ -787,11 +896,11 @@ fn history_survey<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, r
                 let before = prev.is_some_and(|p| was(q, p));
                 if now {
                     emit(rs, &g.rec[k]);
-                    if !before && stamp[q] != known {
+                    if !before && (!chk || is_new(q)) {
                         enters.push(q as u32);
                     }
                 } else if before {
-                    leaves.push(c.ids[q]);
+                    leaves.push(if fast { g.gid[k] } else { c.ids[q] });
                 }
             }
         }

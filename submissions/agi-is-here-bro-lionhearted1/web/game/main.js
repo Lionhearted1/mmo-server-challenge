@@ -17,43 +17,58 @@ import { Duels } from './duels.js';
 import { wallGrid, wallOwners, cellOf } from './city.js';
 import { N as CITY_N, VENUES } from '../render/cityplan.js';
 import { lookFromName } from '../render/looks.js';
-import { showTutorial, tutorialSeen, helpButton } from '../render/tutorial.js';
+import { showTutorial, tutorialSeen, helpButton, preloadTutorials } from '../render/tutorial.js';
 import { installRideApp } from '../render/rideapp.js';
 import { HQScene } from '../render/HQScene.js';
 import { setDayLength } from '../render/shaders.js';
 import { EmoteBar } from '../render/emotes.js';
 import { MEMES } from '../render/memes.js';
-import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor } from '../render/rides.js';
+import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor, smoothVehicleTime, rideReady } from '../render/rides.js';
+import { Replay } from './replay.js';
+import { Boot } from '../render/boot.js';
 
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 }, LAND_NEAR = 24;
 const HQ_ROOMS = ['basement', 'cafe', 'cowork', 'penthouse', 'volcano'], STAFF = ['intern', 'dev', 'prompt', 'hr'];
-const WORLD = 10000, TICK_MS = 50, SPEED = 100;
+const WORLD = 10000, TICK_MS = 50, SPEED = 100, RECENT_FACES = 512;
 const COLD_EMAIL = ['Left on read.', 'A polite "not a fit right now".', 'They want a coffee chat!', 'A partner replied personally!', 'Term sheet energy!', 'A16-something wants a call!'];
 
 class App {
   async boot() {
-    this.cfg = await (await fetch('/data/ceo.json')).json();
+    const boot = new Boot({ config: 1, city: 6, fonts: 0.5, tutorials: 4, 'hq catalog': 0.5, icons: 0.5, sounds: 1, hq: 1 });   // the start screen (index.html): its bar follows these downloads, then it opens onto the city
+    this.cfg = await boot.track('config', 1, fetch('/data/ceo.json').then(r => r.json()));
     this.rules = new Rules(this.cfg);
     setDayLength(this.cfg.client.day_minutes);
     this.ranks = this.cfg.ranks;
     this.game = new Phaser.Game({ type: Phaser.AUTO, parent: 'game', backgroundColor: '#1d2b3a', pixelArt: true, roundPixels: true,
       scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight }, scene: [CityScene] });
     this.game.scene.add('PitchScene', PitchScene); this.game.scene.add('PoachScene', PoachScene); this.game.scene.add('HQScene', HQScene);
-    this.hqCat = await (await fetch('assets/hq_catalog.json')).json(); this.hqItems = this.cfg.shop.items.map(i => i.id);
+    boot.follow('city', 6, () => this.city?.plan ? 1 : Math.min(0.95, this.city?.load?.progress || 0));
+    boot.track('fonts', 0.5, document.fonts?.ready);
+    preloadTutorials(boot.part('tutorials', 4));
+    this.hqCat = await boot.track('hq catalog', 0.5, fetch('assets/hq_catalog.json').then(r => r.json())); this.hqItems = this.cfg.shop.items.map(i => i.id);
     this.thumbs = {}; this.loadThumbs();
     this.ui = new UI({ base: 'assets/' });
     this.hud = new Hud({ base: 'assets/', ui: this.ui });
     this.screens = new Screens({ ui: this.ui });
+    boot.track('icons', 0.5, Promise.all([this.ui.atlas, this.ui.iconsReady].filter(Boolean)));
+    boot.track('sounds', 1, sfx.raw);   // undefined when the browser has no Web Audio: done at once
     this.chat = new Chat({ base: 'assets/', maxBytes: this.cfg.chat.max_bytes, cooldownMs: this.cfg.chat.cooldown_ticks * TICK_MS });
     this.hud.attachChat(this.chat);
     this.net = new Net();
     // round trip from a MOVE to the tick that acknowledges it: how far ahead of the server our own prediction may run
     this.rtt = 0; this.moveAt = null;
     const move = this.net.move.bind(this.net);
-    this.net.move = (seq, dx, dy) => { this.moveAt = { seq, at: performance.now() }; move(seq, dx, dy); };
+    this.replay = new Replay({ speed: SPEED, world: WORLD, tickMs: TICK_MS });
+    this.net.move = (seq, dx, dy) => {
+      this.moveAt = { seq, at: performance.now() };
+      this.replay.sent(seq, dx, dy, this.moveAt.at);
+      move(seq, dx, dy);
+    };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
     this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.mapTag = document.getElementById('maptag'); this.promptEl = document.getElementById('prompt');
+    this.menuEl = document.getElementById('game-menu');
+    this.hud.bar.append(this.menuEl);
     this.pad = new HypePad(this, lookFromName);
     this.reset();
     this.wire();
@@ -61,9 +76,11 @@ class App {
     this.minimap = new Minimap(this.city.plan, this.miniEl);
     this.walls = wallGrid(this.city.plan); this.wallOwner = wallOwners(this.city.plan);
     this.city.setNames({ near: 90, max: 12 });
-    this.city.setClock(() => this.clock());
+    // The title tour runs before a player has joined and started receiving server ticks.
+    this.city.setClock(() => this.me.id ? (this.vehicleTime ?? this.clock()) : (this.tour ?? 0));
     this.surge = installRideApp(this.hud, {
-      plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride, base: 'assets/',
+      plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride,
+      clock: () => this.vehicleTime ?? this.clock(), base: 'assets/',
       vehicles: () => this.cfg.rides.vehicles.map(v => ({ type: v.type, mode: v.mode, name: titleCase(v.type), fare: v.fare * 1000 })),
       places: () => [...(this.hot ? [{ name: 'Demo Day', x: this.hot.x, y: this.hot.y, tag: 'LIVE' }] : []), ...VENUES.map(v => ({ name: v.name, x: v.x, y: v.y }))],
     });
@@ -82,28 +99,34 @@ class App {
     addEventListener('pointerdown', e => { this.downOnWorld = e.target === this.game.canvas; }, true);
     this.city.events.on('player-click', id => this.downOnWorld && this.inspect(id));
     this.city.events.on('opp-click', i => this.downOnWorld && this.clickOpp(this.opps[i]));
-    this.title();
+    // the HQ art used to load after you entered the city; now the start screen waits for it (the poach music still
+    // downloads after you join, in warmUp, so it doesn't slow the start screen)
+    { const sc = this.city; if (!sc.textures.exists('hq')) { sc.load.atlas('hq', 'assets/hq.png', 'assets/hq.json'); sc.load.json('hq_catalog', 'assets/hq_catalog.json'); sc.load.start(); } }
+    boot.follow('hq', 1, () => this.city.textures.exists('hq') ? 1 : 0);
+    await boot.ready(25000);
+    await boot.reveal(() => this.title({ intro: true }));   // the name card drops in as the iris opens
   }
 
   get city() { return this.game.scene.getScene('CityScene'); }
   settings() { return this.screens.settingsNow; }
 
   reset() {
-    this.me = { id: 0, x: 5000, y: 5000, rx: 5000, ry: 5000, flags: 0, name: '', look: 0, dir: 'down', ack: 0, ackAt: 0 };
-    this.ents = new Map(); this.co = { cash: 0, rp: 0, rank: 0, oppSeed: 0, earned: 0 }; this.tick = 0; this.tickAt = performance.now();
+    this.me = { id: 0, x: 5000, y: 5000, rx: 5000, ry: 5000, flags: 0, name: '', look: 0, dir: 'down' };
+    this.ents = new Map(); this.recentFaces = new Map(); this.co = { cash: 0, rp: 0, rank: 0, oppSeed: 0, earned: 0 }; this.tick = 0; this.tickAt = performance.now();
     this.hot = null; this.opps = []; this.taken = new Set(); this.keys = new Set(); this.moveSeq = 0; this.sentDir = [0, 0];
+    this.replay.reset(); this.moveAt = null; this.rtt = 0; this.vehicleTime = null;
     this.minigame = null; this.active = null; this.useSeq = 0; this.full = false; this.lastAxis = 'x'; this.joy = null;
     this.pad.reset(); this.hud.set({ market: { scam: null } });
-    this.ride = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
+    this.ride = null; this.departingRide = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
   }
 
   // ------------------------------------------------------------ title and connection
 
-  async title() {
+  async title({ intro = false } = {}) {
     this.onTitle = true; this.gameUi(false); this.city.setMe(-1); this.city.setPlayers([]);
     let name = localStorage.getItem('agiisherebro.name') || '', look;
     for (;;) {
-      const shown = this.screens.title({ name, version: 'v0.2' });
+      const shown = this.screens.title({ name, version: 'v0.2', intro }); intro = false;
       ({ name, look } = await shown);
       const problem = this.rules.nameProblem(name);
       if (!problem) break;
@@ -136,7 +159,10 @@ class App {
   }
 
   gameUi(on) {
-    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.mapTag, this.pingEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
+    for (const el of [this.hud.bar, this.hud.btn, this.chat.el, this.miniEl, this.mapTag, this.menuEl, this.emotes?.el]) if (el) el.style.display = on ? '' : 'none';
+    const inMinigame = ['PitchScene', 'PoachScene', 'DuelScene'].includes(this.minigame);
+    this.pingEl.style.display = on || inMinigame ? '' : 'none';
+    this.pingEl.classList.toggle('in-minigame', inMinigame);
     if (!on) { this.hud.close(); this.promptEl.style.display = 'none'; }
   }
 
@@ -163,16 +189,35 @@ class App {
       for (const r of s.recs) {
         if (r.id === this.me.id) continue;
         const e = this.ents.get(r.id);
-        if (e) { e.x = r.x; e.y = r.y; e.flags = r.flags; if (Number.isNaN(e.rx)) { e.rx = r.x; e.ry = r.y; } }
-        else this.ents.set(r.id, { id: r.id, x: r.x, y: r.y, rx: r.x, ry: r.y, flags: r.flags, name: '' });
+        if (!e || Number.isNaN(e.rx)) {
+          // The first position on re-entry sets a baseline. The jump across the unseen area is not movement.
+          this.ents.set(r.id, { ...r, rx: r.x, ry: r.y, name: e?.name ?? '', face: this.recentFaces.get(r.id) });
+          this.recentFaces.delete(r.id);
+          continue;
+        }
+        const dx = r.x - e.x, dy = r.y - e.y;
+        if (dx || dy) e.face = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        e.x = r.x; e.y = r.y; e.flags = r.flags;
       }
     });
-    on('leave', l => l.ids.forEach(id => this.ents.delete(id)));
+    on('leave', l => {
+      for (const id of l.ids) {
+        const face = this.ents.get(id)?.face;
+        if (face) {
+          this.recentFaces.set(id, face);
+          if (this.recentFaces.size > RECENT_FACES) this.recentFaces.delete(this.recentFaces.keys().next().value);
+        }
+        this.ents.delete(id);
+      }
+    });
     on('info', i => { const e = this.ents.get(i.id); if (e) e.name = i.name; else this.ents.set(i.id, { id: i.id, x: 0, y: 0, rx: NaN, ry: NaN, flags: 0, name: i.name }); });
     on('tickEnd', t => {
-      this.setTick(t.tick); Object.assign(this.me, { x: t.x, y: t.y, flags: t.flags, ack: t.seq, ackAt: performance.now() });
+      if (((t.tick - this.tick) | 0) < 0) return;
+      this.setTick(t.tick);
+      Object.assign(this.me, { x: t.x, y: t.y, flags: t.flags });
       const m = this.moveAt;
-      if (m && t.seq === m.seq) { const sample = performance.now() - m.at; this.rtt = this.rtt ? this.rtt * 0.8 + sample * 0.2 : sample; this.moveAt = null; }
+      if (m && t.seq === m.seq) { const sample = this.tickAt - m.at; this.rtt = this.rtt ? this.rtt * 0.8 + sample * 0.2 : sample; this.moveAt = null; }
+      this.replay.ack(t.seq, t.x, t.y, this.tickAt, this.rtt, t.tick);
     });
     on('hotspot', h => { const moved = this.hot && (this.hot.x !== h.x || this.hot.y !== h.y); this.hot = h; if (moved) this.chat.push({ kind: 'system', text: 'Demo Day moved! Check the map (M).' }); });
     on('result', r => this.ui.toast(`Cold email: ${COLD_EMAIL[r.outcome] || 'sent.'}`, r.outcome >= 3 ? 'gold' : 'info'));
@@ -249,6 +294,10 @@ class App {
     this.screens.addEventListener('settings', e => this.applySettings(e.detail));
     this.miniEl.addEventListener('click', () => this.toggleMap());
     this.mapTag.addEventListener('click', e => { e.currentTarget.blur(); this.toggleMap(); });
+    this.menuEl.addEventListener('click', () => {
+      this.keys.clear();
+      this.menu();
+    });
 
     addEventListener('keydown', e => this.keyDown(e));
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -279,13 +328,14 @@ class App {
     return Math.min(Math.max(cap, h.cashReady), h.cashReady + Math.floor(rate * (performance.now() - h.at) / 60000));
   }
 
-  /** The ping under the minimap: the round trip of our own moves (no extra messages), red and flashing when it's high. */
+  /** The ping badge: the round trip of our own moves (no extra messages), red and flashing when it's high. */
   showPing(sinceTick) {
     const el = this.pingEl; if (!el) return;
     const ms = Math.round(this.rtt), stalled = sinceTick > 1500;
     const [text, cls] = stalled ? ['SERVER NOT ANSWERING', 'bad'] : !ms ? ['PING --', ''] : ms >= 300 ? [`HIGH PING ${ms} ms`, 'bad'] : [`PING ${ms} ms`, ms >= 150 ? 'warn' : ''];
     if (el.textContent !== text) el.textContent = text;
-    if (el.className !== cls) el.className = cls;
+    el.classList.toggle('warn', cls === 'warn');
+    el.classList.toggle('bad', cls === 'bad');
   }
 
   /** HQ energy ready now, counted up the same way (energy per hour, the same cap in minutes). */
@@ -425,6 +475,7 @@ class App {
     if (this.onTitle || this.chat.isTyping || this.hud.isTyping || this.duels.ui.isTyping || document.querySelector('.ui-back, .sc-title')) return;
     if (this.minigame) { if (e.key === 'Escape' && this.duels.active) this.duels.quit(); return; }
     const k = e.key.toLowerCase();
+    if (e.target === this.menuEl && (k === 'enter' || k === ' ' || k === 'tab')) return;
     if (k === 'enter') { e.preventDefault(); this.chat.open(); return; }
     if (k === 'tab') { e.preventDefault(); this.hud.toggle(); return; }
     if (k === 'm') return this.toggleMap();
@@ -492,36 +543,50 @@ class App {
     }
     if (now - this.tickAt > 5000) { this.net.close(); this.lost('The city stopped answering. The server may have restarted.'); return; }
     if (now - (this.pingShownAt || 0) > 500) { this.pingShownAt = now; this.showPing(now - this.tickAt); }
-    const k = 1 - Math.exp(-dt * 14), me = this.me;
-    if (this.ride) { this.autopilot(); const at = this.ride && rideState(this.ride, this.clock()).rider; if (at) { me.rx = at.x; me.ry = at.y; } }
-    else { this.steer(); this.predict(dt); }
-    const list = [{ id: me.id, x: me.rx, y: me.ry, flags: me.flags, name: me.name, look: me.look }];
+    const t = this.clock(now), k = 1 - Math.exp(-dt * 14), me = this.me;
+    this.vehicleTime = smoothVehicleTime(this.vehicleTime, t, dt);
+    let vehicle = null;
+    if (this.ride && rideReady(this.ride)) {
+      const shown = rideState(this.ride, this.vehicleTime);
+      this.autopilot(shown);
+      if (this.ride) {
+        me.rx = shown.rider.x; me.ry = shown.rider.y;
+        if (!shown.rider.visible) vehicle = { ...shown.vehicle, fly: this.ride.mode === 'fly' };
+      }
+    }
+    if (!this.ride) {
+      this.steer();
+      this.replay.step(me, dt, now, ...this.sentDir);
+    }
+    const list = [{ id: me.id, x: me.rx, y: me.ry, flags: me.flags, name: me.name, look: me.look,
+      face: this.ride ? undefined : me.dir,
+      walking: this.ride ? undefined : this.sentDir.some(Boolean) }];
     for (const e of this.ents.values()) {
       if (Number.isNaN(e.rx)) continue;
       if (Math.abs(e.x - e.rx) > 60 || Math.abs(e.y - e.ry) > 60) { e.rx = e.x; e.ry = e.y; }
       // ease toward the server position, then land on it: the city animates walking for any change at all
       e.rx = Math.abs(e.x - e.rx) < 0.1 ? e.x : e.rx + (e.x - e.rx) * k;
       e.ry = Math.abs(e.y - e.ry) < 0.1 ? e.y : e.ry + (e.y - e.ry) * k;
-      list.push({ id: e.id, x: e.rx, y: e.ry, flags: e.flags, name: e.name, look: e.name ? lookFromName(e.name) : e.id % 4 });
+      list.push({ id: e.id, x: e.rx, y: e.ry, flags: e.flags, name: e.name, look: e.name ? lookFromName(e.name) : e.id % 4, face: e.face });
     }
     if (!this.minigame) {
       c.setPlayers(list);
       if (this.hot) c.setHotspot(this.hot.x, this.hot.y, this.hot.r);
-      c.setRides(this.ridesNow(this.clock()));
+      c.setRides(this.ridesNow(this.vehicleTime));
       this.updateOpps();
       const near = !this.busy() && this.nearestOpp();
       this.promptEl.style.display = near ? '' : 'none';
       if (near) this.promptEl.textContent = near.kind ? 'E  RAID THE RIVAL OFFICE' : 'E  PITCH TO THE VCs';
     }
     const every = 1200, jumpIn = (every - this.serverTick() % every) * TICK_MS / 1000;
-    this.minimap.draw({ me: { x: me.rx, y: me.ry, dir: me.dir, flying: this.ride?.mode === 'fly' }, players: list.slice(1), hotspot: this.hot,
+    this.minimap.draw({ me: { x: vehicle?.x ?? me.rx, y: vehicle?.y ?? me.ry, dir: me.dir, vehicle }, players: list.slice(1), hotspot: this.hot,
       opps: this.opps.map(p => ({ x: p.x, y: p.y, kind: p.kind ? 'raid' : 'vc', taken: p.taken })), jumpIn, full: this.full, font: 'KenneyPixel', t: now / 1000 });
   }
 
   // ------------------------------------------------------------ rides (rentals; our client drives, the server sees MOVEs)
 
-  /** Server time in seconds, smooth between ticks (rides and traffic are functions of it). */
-  clock() { return (this.tick * TICK_MS + Math.min(1000, performance.now() - this.tickAt)) / 1000; }
+  /** Latest server time with a short estimate between ticks. */
+  clock(now = performance.now()) { return (this.tick * TICK_MS + Math.max(0, Math.min(1000, now - this.tickAt))) / 1000; }
 
   book({ mode, type, to }) {
     if (this.booking && performance.now() - this.booking.at > 5000) this.booking = null;
@@ -563,8 +628,10 @@ class App {
 
   /** Rides drawn this frame: yours and everyone else's still running. */
   ridesNow(t) {
-    for (const [id, r] of this.others) if (t > rideEnd(r) + 1 || !this.ents.has(id)) this.others.delete(id);
-    return [...(this.ride ? [this.ride] : []), ...this.others.values()];
+    for (const [id, r] of this.others) if (!this.ents.has(id) || (rideReady(r) && t > rideEnd(r) + 1)) this.others.delete(id);
+    if (this.departingRide && (this.ride || t >= rideEnd(this.departingRide))) this.departingRide = null;
+    const own = this.ride ?? this.departingRide;
+    return [...(own ? [own] : []), ...this.others.values()];
   }
 
   // ------------------------------------------------------------ team
@@ -636,22 +703,24 @@ class App {
     this.prompting = false;
   }
 
-  /** Steer the real player toward where the ride animation puts the rider; land when both are done. */
-  autopilot() {
-    const r = this.ride, t = this.clock(), at = rideState(r, t).rider, me = this.me;
-    const ex = at.x - me.x, ey = at.y - me.y, d = Math.hypot(ex, ey);
-    let dx = 0, dy = 0;
-    if (d > 3) { dx = Math.round(ex / d * 8) / 8; dy = Math.round(ey / d * 8) / 8; }
-    if (dx !== this.sentDir[0] || dy !== this.sentDir[1]) { this.sentDir = [dx, dy]; this.net.move(++this.moveSeq, dx, dy); }
-    // land once close enough (network delay makes the last few units overshoot back and forth) and on a cell
-    // where walking is allowed, so the switch back to layer 0 can't be refused; never hold the player long
+  /** Follow the ride until the rider is out and close enough to take control on the ground. */
+  autopilot(shown) {
+    const r = this.ride, t = this.clock(), st = rideState(r, t), me = this.me;
+    const ex = st.rider.x - me.x, ey = st.rider.y - me.y, d = Math.hypot(ex, ey);
     const walkable = r.mode !== 'fly' || !this.walls?.[cellOf(me.y) * CITY_N + cellOf(me.x)];
-    if (t >= rideEnd(r) && ((d <= LAND_NEAR && walkable) || t > rideEnd(r) + 5)) {
+    if ((st.droppedOff && shown.droppedOff && d <= LAND_NEAR && walkable) || t > rideEnd(r) + 5) {
       this.stop();
       if (r.mode === 'fly') this.net.layer(++this.layerSeq, 0);
       this.net.rideEnd();
+      me.rx = me.x; me.ry = me.y; me.dir = shown.rider.dir;
+      r.released = true;
+      this.departingRide = r;
       this.ride = null;
+      return;
     }
+    let dx = 0, dy = 0;
+    if (d > 3) { dx = Math.round(ex / d * 8) / 8; dy = Math.round(ey / d * 8) / 8; }
+    if (dx !== this.sentDir[0] || dy !== this.sentDir[1]) { this.sentDir = [dx, dy]; this.net.move(++this.moveSeq, dx, dy); }
   }
 
   // ------------------------------------------------------------ HQ rooms (layout on the server; furniture fit is the scene's)
@@ -795,26 +864,6 @@ class App {
     clearInterval(this.hqTools);
     this.hqEl?.remove(); this.hqEl = null;
     this.game.scene.stop('HQScene'); this.minigameClosed();
-  }
-
-  /** Your own character starts and stops the moment you press or release a key, and never walks backwards
-   *  (the city scene turns a sprite to face whatever way it last moved). While walking it speeds up or eases off
-   *  to stay level with the server; when you stop it stays exactly where you let go. */
-  predict(dt) {
-    const me = this.me, [dx, dy] = this.sentDir;
-    const ex = me.x - me.rx, ey = me.y - me.ry;
-    if (Math.abs(ex) > 60 || Math.abs(ey) > 60) { me.rx = me.x; me.ry = me.y; return; }
-    if (!dx && !dy) return;
-    const acked = me.ack === this.moveSeq;
-    const since = acked ? Math.min(0.1, (performance.now() - me.ackAt) / 1000) : 0;
-    // the server shows where we were one round trip ago: lead it by that much (capped), not just by the last tick
-    const lead = Math.min(0.3, this.rtt / 1000);
-    const ahead = -(ex * dx + ey * dy) - SPEED * (since + lead);
-    const pace = Math.min(1.6, Math.max(0, 1 - ahead / 16));
-    me.rx += dx * SPEED * dt * pace; me.ry += dy * SPEED * dt * pace;
-    const k = 1 - Math.exp(-dt * 10);
-    if (dx) me.ry += ey * k; else me.rx += ex * k;
-    me.rx = Math.min(WORLD, Math.max(0, me.rx)); me.ry = Math.min(WORLD, Math.max(0, me.ry));
   }
 
 }

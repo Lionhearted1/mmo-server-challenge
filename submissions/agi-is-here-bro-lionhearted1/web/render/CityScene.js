@@ -1,6 +1,6 @@
 // The world scene. The game client owns networking/state and calls these setters; the scene only draws.
 //   scene.setPlayers([{id, x, y, flags, name, look}])   x,y world units; flags & 7 = rank (0-4); look = 32-bit look id (looks.js,
-//     e.g. lookFromName(name)); facing/moving are derived from movement
+//     e.g. lookFromName(name)); facing/moving are derived from movement, unless the entry supplies face or disables walking
 //   scene.setRides([ride])   flights and car rides in progress (rides.js); while a ride runs, its player is drawn where
 //     the ride puts them (walking in, hidden aboard, hopping out), whatever position setPlayers gives
 //   scene.setMe(id)  scene.setHotspot(x, y, r)|null  scene.setOpportunities([{x, y, kind:'vc'|'raid'|'talent', taken}])
@@ -22,7 +22,7 @@ import { DemoDay } from './festival.js';
 import { bob } from './ambient.js';
 import { lookTexture } from './looks.js';
 import { Traffic, AirTraffic } from './traffic.js';
-import { RideLayer, rideState, rideStops, ridesPlanFor, rideReady } from './rides.js';
+import { RideLayer, rideState, rideStops, ridesPlanFor, rideReady, sparkle } from './rides.js';
 import { memePop, overlaps } from './memes.js';
 import { cityAudio } from './cityaudio.js';
 export const VIEW_UNITS = 320;           // world units across the shorter side at zoom 1
@@ -62,7 +62,7 @@ export class CityScene extends Phaser.Scene {
   create() {
     createTextures(this); this.catalog = this.cache.json.get('catalog'); addSwayFrames(this, this.catalog);
     this.plan = buildCity(this.catalog);
-    const cam = this.cameras.main; cam.setBackgroundColor('#1d2b3a'); cam.setBounds(-64, -64, WORLD * K + 128, WORLD * K + 128);
+    const cam = this.cameras.main; cam.roundPixels = false; cam.setBackgroundColor('#1d2b3a'); cam.setBounds(-64, -64, WORLD * K + 128, WORLD * K + 128);
     this.scale.on('resize', () => { cam.setSize(this.scale.width, this.scale.height); this.fit(); }); this.fit();
     this.city = new CityRenderer(this, this.plan);
     this.demo = new DemoDay(this, this.city);
@@ -117,7 +117,12 @@ export class CityScene extends Phaser.Scene {
   update(time) {
     const t = time / 1000, dt = Math.min(0.1, t - this.lastT), cam = this.cameras.main, seen = new Set(), now = this._clock ? this._clock() : Date.now() / 1000;
     ridesPlanFor(this._rides, 4);                                 // car ride plans: a few milliseconds a frame (rides.js)
-    const riding = new Map(); for (const r of this._rides || []) { if (now < r.startAt || !rideReady(r)) continue; const st = rideState(r, now); if (!st.done) riding.set(r.id, st.rider); }
+    const riding = new Map();
+    for (const r of this._rides || []) {
+      if (now < r.startAt || !rideReady(r) || r.released) continue;
+      const st = rideState(r, now);
+      if (!st.done && (!st.droppedOff || r.id === this._me)) riding.set(r.id, st.rider);
+    }
     const ride = p => { const r = riding.get(p.id); return r ? { ...p, x: r.x, y: r.y - (r.hop || 0), ridingAs: r } : p; };
     const me = (p => p && ride(p))(this._players.find(p => p.id === this._me));
     this.lastT = t;
@@ -126,7 +131,9 @@ export class CityScene extends Phaser.Scene {
       const gx = goal.x * K, gy = goal.y * K, c = this._camAt;
       if (!c || Math.hypot(gx - c.x, gy - c.y) > 400) this._camAt = { x: gx, y: gy };
       else { const k = 1 - Math.exp(-14 * dt); c.x += (gx - c.x) * k; c.y += (gy - c.y) * k; }
-      cam.centerOn(Math.round(this._camAt.x), Math.round(this._camAt.y));
+      // Keep the city aligned to screen pixels so zoom doesn't magnify each camera step.
+      const zoom = cam.zoom;
+      cam.centerOn(Math.round(this._camAt.x * zoom) / zoom, Math.round(this._camAt.y * zoom) / zoom);
     }
     this.demo.set(this._hot); this.demo.update(t, dt); this.city.setFocus(me ? me.x * K : null, me ? me.y * K : null);
     this.city.update(cam.worldView, t);
@@ -134,9 +141,13 @@ export class CityScene extends Phaser.Scene {
     this.traffic.update(cam.worldView, now, this._hot, g, rideStops(this._rides, now)); this.sky.update(cam.worldView, now, g); this.shade?.update(cam.worldView, now);
     this.rideLayer.update(this._rides || [], now, g);
     for (const p0 of this._players) {
-      const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), x = Math.round(p.x * K), y = Math.round(p.y * K), dx = p.x - e.lx, dy = p.y - e.ly;
+      const p = ride(p0); seen.add(p.id); this.ent(p).pname = p.name; const e = this.ent(p), dx = p.x - e.lx, dy = p.y - e.ly;
+      const x = p.ridingAs ? p.x * K : Math.round(p.x * K), y = p.ridingAs ? p.y * K : Math.round(p.y * K);
       if (dx || dy) { e.moveT = t; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'); e.lx = p.x; e.ly = p.y; }
-      const moving = t - e.moveT < 0.15, rank = Math.min(4, (p.flags || 0) & 7);
+      if (p.ridingAs) e.dir = p.ridingAs.dir;
+      else if (p.face) e.dir = p.face;
+      const moving = p.ridingAs ? p.ridingAs.walking : p.walking !== false && t - e.moveT < 0.15;
+      const rank = Math.min(4, (p.flags || 0) & 7);
       const k = moving ? Math.floor(t * 8 + p.id * 0.37) % 4 : 0;          // 4-frame walk cycle (Ninja Adventure), frame 0 when idle
       const tex = lookTexture(this, p.look ?? p.id, rank);                   // rank outfit + headwear, the player's skin and hair
       if (e.spr.texture.key !== tex) e.spr.setTexture(tex);
@@ -151,7 +162,6 @@ export class CityScene extends Phaser.Scene {
       const talk = this.bubbleFor(p.id, e, x, y);
       e.emo.setVisible(!!bub && !talk); if (bub && !talk) e.emo.setFrame(this.uiFrame(bub)).setPosition(x + 6, y - 14 + bob(t, p.id)).setDepth(y + 0.5);
       e.glow.setVisible(rank >= 4).setPosition(x, y - 8).setDepth(y - 0.4).setAlpha(0.35 + 0.15 * Math.sin(t * 3));
-      if (p.ridingAs) { e.dir = p.ridingAs.dir; e.moveT = t; }
       if (p.ridingAs && !p.ridingAs.visible) { e.spr.setVisible(false); e.crest.setVisible(false); e.sh.setVisible(false); e.emo.setVisible(false); e.glow.setVisible(false); e.talk?.setVisible(false); continue; }
       e.spr.setVisible(true); e.crest.setVisible(true); e.sh.setVisible(true);
       if (p.id === this._me) { const b = bob(t); g.fillStyle(0xfdbe53, 1).fillRect(x - 2, y - 33 + b, 5, 1).fillRect(x - 1, y - 32 + b, 3, 1).fillRect(x, y - 31 + b, 1, 1); }
@@ -163,9 +173,16 @@ export class CityScene extends Phaser.Scene {
       const i = this.oppSprites.length, s = this.add.image(0, 0, 'atlas', 'icon_vc').setOrigin(0.5, 1).setInteractive();
       s.on('pointerdown', () => this.events.emit('opp-click', i)); this.oppSprites.push(s);
     }
+    const hot = this._hot;
     this.oppSprites.forEach((s, i) => {
       const o = this._opps[i]; s.setVisible(!!o); if (!o) return;
-      const x = Math.round(o.x * K), y = Math.round(o.y * K); s.setTexture('atlas', OPP_ICON[o.kind] || 'icon_vc').setPosition(x, y - 4 + bob(t, o.x)).setDepth(y).setAlpha(o.taken ? 0.35 : 1);
+      const x = Math.round(o.x * K), y = Math.round(o.y * K), markerY = y - 4 + bob(t, o.x);
+      s.setTexture('atlas', OPP_ICON[o.kind] || 'icon_vc').setPosition(x, markerY).setDepth(y).setAlpha(o.taken ? 0.35 : 1);
+      if (hot && !o.taken && (o.kind === 'vc' || o.kind === 'raid') && (o.x - hot.x) ** 2 + (o.y - hot.y) ** 2 <= hot.r ** 2) {
+        const center = markerY - s.height / 2;
+        g.lineStyle(1, 0xfdbe53, 0.35 + 0.12 * Math.sin(t * 4 + o.x)).strokeCircle(x, center, 11);
+        sparkle(g, x, center, t, (o.x + o.y * 7) % 97, true);
+      }
     });
     if (this._grid) this.drawGrid(cam.worldView); else this.gridG.clear();
     this.gradeImg.setVisible(this._grade && !this.gradeFX).setPosition(cam.worldView.centerX, cam.worldView.centerY).setDisplaySize(cam.worldView.width + 2, cam.worldView.height + 2);

@@ -58,13 +58,61 @@ const POOL_MAX: usize = 2048;
 enum Body {
     Own(Vec<u8>),
     Shared(Arc<Vec<u8>>),
+    /// `--tx-lean`: `len` bytes at absolute offset `at` of the session's arena
+    Ring { at: u64, len: u32 },
 }
 
 impl Body {
-    fn bytes(&self) -> &[u8] {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Body::Own(v) => v.len(),
+            Body::Shared(a) => a.len(),
+            Body::Ring { len, .. } => *len as usize,
+        }
+    }
+    #[inline]
+    fn bytes<'a>(&'a self, arena: &'a Arena) -> &'a [u8] {
         match self {
             Body::Own(v) => v,
             Body::Shared(a) => a,
+            Body::Ring { at, len } => {
+                let o = (*at - arena.base) as usize;
+                &arena.buf[o..o + *len as usize]
+            }
+        }
+    }
+}
+
+/// `--tx-lean`: a session's reliable message bodies, appended in seq order
+/// (no allocation per message). `base` is the absolute offset of `buf[0]`,
+/// `head` that of the oldest byte still unacked.
+#[derive(Default)]
+struct Arena {
+    buf: Vec<u8>,
+    base: u64,
+    head: u64,
+}
+
+impl Arena {
+    #[inline]
+    fn push(&mut self, b: &[u8]) -> Body {
+        let at = self.base + self.buf.len() as u64;
+        self.buf.extend_from_slice(b);
+        Body::Ring { at, len: b.len() as u32 }
+    }
+    /// Drop acked bytes: free when all are acked, compact when most are.
+    fn trim(&mut self) {
+        let dead = (self.head - self.base) as usize;
+        if dead == 0 {
+            return;
+        }
+        if dead == self.buf.len() {
+            self.buf.clear();
+            self.base = self.head;
+        } else if dead >= 4096 && dead * 2 >= self.buf.len() {
+            self.buf.drain(..dead);
+            self.base = self.head;
         }
     }
 }
@@ -81,6 +129,25 @@ pub struct SessState {
     out: VecDeque<RelOut>,
     next_seq: u32,
     out_bytes: usize,
+    arena: Arena,
+}
+
+impl SessState {
+    /// Forget the messages the client acked (all below `ack`).
+    fn pop_acked(&mut self, ack: u32) {
+        let mut ring = false;
+        while self.out.front().is_some_and(|m| m.seq < ack) {
+            let m = self.out.pop_front().unwrap();
+            self.out_bytes -= m.body.len();
+            if let Body::Ring { at, len } = m.body {
+                self.arena.head = at + len as u64;
+                ring = true;
+            }
+        }
+        if ring {
+            self.arena.trim();
+        }
+    }
 }
 
 pub struct Session {
@@ -463,11 +530,7 @@ impl IoThread {
                 // only this thread writes peer_ack: no read-modify-write needed
                 if data.ack > l.s.peer_ack.load(Ordering::Relaxed) {
                     l.s.peer_ack.store(data.ack, Ordering::Relaxed);
-                    let mut st = l.s.st.lock().unwrap();
-                    while st.out.front().is_some_and(|m| m.seq < data.ack) {
-                        let m = st.out.pop_front().unwrap();
-                        st.out_bytes -= m.body.bytes().len();
-                    }
+                    l.s.st.lock().unwrap().pop_acked(data.ack);
                 }
                 let before = l.recv_next;
                 for (seq, body) in data.rel {
@@ -627,12 +690,70 @@ struct Out {
     buf2: Vec<u8>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     segs: usize,
+    /// `--tx-lean` slices: the message is these two (address, length) pieces
+    /// instead of `buf` + `buf2`. They point into buffers owned by this Out or
+    /// by a later Out of the same client on the same queue (which is sent
+    /// after it, inline sending only).
+    raw: Option<[(usize, usize); 2]>,
 }
+
+impl Out {
+    /// The two pieces of the message, in order.
+    #[inline]
+    fn parts(&self) -> (&[u8], &[u8]) {
+        match self.raw {
+            None => (&self.buf, &self.buf2),
+            // SAFETY: see `raw`; the owning Out outlives this one's send
+            Some([(a, al), (b, bl)]) => unsafe {
+                (
+                    if al == 0 { &[][..] } else { std::slice::from_raw_parts(a as *const u8, al) },
+                    if bl == 0 { &[][..] } else { std::slice::from_raw_parts(b as *const u8, bl) },
+                )
+            },
+        }
+    }
+}
+
+/// `--tx-lean` parts (bits): pooled presized STATE buffers, slices instead of
+/// copies for clients over --gso-segs, reliable bodies in a per-session arena,
+/// inline reliable messages without a temporary Vec, broadcast chunks copied
+/// into the arena instead of shared (no contended refcount).
+pub const LEAN_POOL: u32 = 1;
+pub const LEAN_SPLIT: u32 = 2;
+pub const LEAN_RING: u32 = 4;
+pub const LEAN_INLINE: u32 = 8;
+pub const LEAN_BCAST: u32 = 16;
+/// What `--tx-lean` turns on.
+pub const LEAN_DEFAULT: u32 = LEAN_POOL | LEAN_SPLIT | LEAN_RING | LEAN_INLINE;
+static TX_LEAN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// `--tx-lean`: a leaner user-side send path (same bytes on the wire).
+pub fn set_tx_lean(bits: u32) {
+    TX_LEAN.store(bits, Ordering::Relaxed);
+}
+
+#[inline]
+fn lean(bit: u32) -> bool {
+    TX_LEAN.load(Ordering::Relaxed) & bit != 0
+}
+
+/// The buffer-ownership parts only apply when workers send inline.
+#[inline]
+fn lean_tx(bit: u32) -> bool {
+    lean(bit) && !deferred() && SENDERS.get().is_none()
+}
+
+/// STATE buffers from the `--tx-lean` pool hold this many datagrams without growing.
+const BIG_CAP: usize = 48 * DGRAM_MAX;
 
 #[derive(Default)]
 struct Tx {
     queues: Vec<Vec<Out>>,
     pool: Vec<Vec<u8>>,
+    /// `--tx-lean`: buffers of at least BIG_CAP, for STATE datagrams
+    big: Vec<Vec<u8>>,
+    /// `--tx-lean`: inline reliable messages, reused
+    inline: Vec<u8>,
     // --pace scratch, reused every tick: the queued clients, their send order
     // (offset in ns from the window start, socket, index) and one batch
     pace_outs: Vec<Option<Out>>,
@@ -695,6 +816,26 @@ impl Tx {
         b.clear();
         b
     }
+    /// A buffer for a client's STATE datagrams (`--tx-lean`: presized, pooled).
+    fn big_buf(&mut self) -> Vec<u8> {
+        if !lean_tx(LEAN_POOL) {
+            return self.buf();
+        }
+        let mut b = self.big.pop().unwrap_or_else(|| Vec::with_capacity(BIG_CAP));
+        b.clear();
+        b
+    }
+    /// Keep a sent buffer for reuse.
+    #[inline]
+    fn recycle(&mut self, b: Vec<u8>) {
+        if b.capacity() >= BIG_CAP && lean_tx(LEAN_POOL) {
+            if self.big.len() < POOL_MAX {
+                self.big.push(b);
+            }
+        } else if self.pool.len() < POOL_MAX && b.capacity() > 0 {
+            self.pool.push(b);
+        }
+    }
     fn push(&mut self, sock: usize, out: Out, stats: &NetStats) {
         if self.queues.len() <= sock {
             self.queues.resize_with(sock + 1, Vec::new);
@@ -724,12 +865,8 @@ impl Tx {
             stats.tx_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         }
         for o in q.drain(..) {
-            if self.pool.len() < POOL_MAX && o.buf.capacity() > 0 {
-                self.pool.push(o.buf);
-            }
-            if self.pool.len() < POOL_MAX && o.buf2.capacity() > 0 {
-                self.pool.push(o.buf2);
-            }
+            self.recycle(o.buf);
+            self.recycle(o.buf2);
         }
         self.queues[sock] = q;
     }
@@ -851,6 +988,10 @@ thread_local! {
 
 #[cfg(target_os = "linux")]
 fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
+    #[cfg(test)]
+    if let Some(r) = testkit::intercept(q) {
+        return r;
+    }
     SEND_BUFS.with(|b| send_batch_with(sock, q, &mut b.borrow_mut()))
 }
 
@@ -879,9 +1020,10 @@ fn send_batch_with(sock: &UdpSocket, q: &[Out], b: &mut SendBufs) -> (usize, usi
             sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) },
             sin_zero: [0; 8],
         });
-        let a = libc::iovec { iov_base: o.buf.as_ptr() as *mut _, iov_len: o.buf.len() };
-        let b = libc::iovec { iov_base: o.buf2.as_ptr() as *mut _, iov_len: o.buf2.len() };
-        match (o.buf.is_empty(), o.buf2.is_empty()) {
+        let (p1, p2) = o.parts();
+        let a = libc::iovec { iov_base: p1.as_ptr() as *mut _, iov_len: p1.len() };
+        let b = libc::iovec { iov_base: p2.as_ptr() as *mut _, iov_len: p2.len() };
+        match (p1.is_empty(), p2.is_empty()) {
             (false, false) => {
                 iovs.push([a, b]);
                 niov.push(2);
@@ -962,10 +1104,11 @@ fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
     let (mut dropped, mut bytes) = (0, 0);
     for o in q {
         let joined;
-        let all: &[u8] = if o.buf2.is_empty() {
-            &o.buf
+        let (p1, p2) = o.parts();
+        let all: &[u8] = if p2.is_empty() {
+            p1
         } else {
-            joined = [o.buf.as_slice(), o.buf2.as_slice()].concat();
+            joined = [p1, p2].concat();
             &joined
         };
         for d in all.chunks(DGRAM_MAX) {
@@ -1076,21 +1219,33 @@ impl Packer {
 /// the client stopped acking (it's then marked for dropping).
 fn enqueue(s: &Session, st: &mut SessState, events: &[u8], bcast: &[Arc<Vec<u8>>], rel: &[u8], stats: &NetStats) -> bool {
     let ack = s.peer_ack.load(Ordering::Relaxed);
-    while st.out.front().is_some_and(|m| m.seq < ack) {
-        let m = st.out.pop_front().unwrap();
-        st.out_bytes -= m.body.bytes().len();
-    }
+    st.pop_acked(ack);
     let add = |st: &mut SessState, body: Body| {
-        st.out_bytes += body.bytes().len();
+        st.out_bytes += body.len();
         let seq = st.next_seq;
         st.next_seq += 1;
         st.out.push_back(RelOut { seq, body, sent_tick: NEVER });
     };
-    split_frames(events, |c| add(st, Body::Own(c.to_vec())));
-    for b in bcast {
-        add(st, Body::Shared(b.clone()));
+    if lean(LEAN_RING) {
+        split_frames(events, |c| {
+            let b = st.arena.push(c);
+            add(st, b)
+        });
+        for b in bcast {
+            let body = if lean(LEAN_BCAST) { st.arena.push(b) } else { Body::Shared(b.clone()) };
+            add(st, body);
+        }
+        split_frames(rel, |c| {
+            let b = st.arena.push(c);
+            add(st, b)
+        });
+    } else {
+        split_frames(events, |c| add(st, Body::Own(c.to_vec())));
+        for b in bcast {
+            add(st, Body::Shared(b.clone()));
+        }
+        split_frames(rel, |c| add(st, Body::Own(c.to_vec())));
     }
-    split_frames(rel, |c| add(st, Body::Own(c.to_vec())));
     if st.out_bytes > MAX_BACKLOG {
         // the client stopped acking: drop it
         stats.slow_kicks.fetch_add(1, Ordering::Relaxed);
@@ -1110,25 +1265,26 @@ pub fn send_tick(s: &Session, events: &[u8], bcast: &[Arc<Vec<u8>>], rel: &[u8],
     TX.with(|tx| {
         let tx = &mut *tx.borrow_mut();
         let mut pk = Packer::new(tx.buf(), hdr);
-        for m in st.out.iter_mut() {
+        let SessState { out, arena, .. } = st;
+        for m in out.iter_mut() {
             if m.sent_tick != NEVER && tick.wrapping_sub(m.sent_tick) < RESEND_TICKS {
                 continue;
             }
-            pk.rel(m.seq, m.body.bytes());
+            pk.rel(m.seq, m.body.bytes(arena));
             m.sent_tick = tick;
         }
         pk.unrel(unrel);
         let (buf, segs) = pk.finish();
         let total = buf.len() as u64;
         if segs <= max_segs() {
-            tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf, buf2: Vec::new(), segs }, stats);
+            tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf, buf2: Vec::new(), segs, raw: None }, stats);
         } else {
             // too many segments for one message: send in slices
             for chunk in buf.chunks(max_segs() * DGRAM_MAX) {
                 let segs = chunk.len().div_ceil(DGRAM_MAX);
                 let mut b = tx.buf();
                 b.extend_from_slice(chunk);
-                tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: b, buf2: Vec::new(), segs }, stats);
+                tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: b, buf2: Vec::new(), segs, raw: None }, stats);
             }
             tx.pool.push(buf);
         }
@@ -1164,7 +1320,7 @@ pub struct Dgrams {
 
 impl Dgrams {
     pub fn new(tick: u32) -> Self {
-        let buf = TX.with(|tx| tx.borrow_mut().buf());
+        let buf = TX.with(|tx| tx.borrow_mut().big_buf());
         let mut d = Dgrams { buf, start: 0, frame_at: NO_FRAME, n: 0, segs: 0, tick };
         d.open();
         d
@@ -1226,6 +1382,13 @@ impl Dgrams {
             rs = &rs[k..];
         }
     }
+    /// Room for `n` bytes in all (`--build-fast`: sized from an earlier tick).
+    pub fn reserve(&mut self, n: usize) {
+        self.buf.reserve(n.saturating_sub(self.buf.len()));
+    }
+    pub fn byte_len(&self) -> usize {
+        self.buf.len()
+    }
     /// A whole unreliable frame (must fit an empty datagram).
     pub fn frame(&mut self, f: &[u8]) {
         self.close();
@@ -1258,13 +1421,17 @@ pub fn send_tick_direct(s: &Session, events: &[u8], bcast: &[Arc<Vec<u8>>], rel:
         // its own, sent first. Receivers order reliable messages by seq.
         let last = (dg.segs - 1) * DGRAM_MAX;
         let mut room = DGRAM_MAX - (dg.buf.len() - last);
-        let (mut inline, mut n_inline) = (Vec::new(), 0u16);
+        let lean_inline = lean(LEAN_INLINE);
+        let mut inline = if lean_inline { std::mem::take(&mut tx.inline) } else { Vec::new() };
+        inline.clear();
+        let mut n_inline = 0u16;
         let mut pk: Option<Packer> = None;
-        for m in st.out.iter_mut() {
+        let SessState { out, arena, .. } = st;
+        for m in out.iter_mut() {
             if !due(m) {
                 continue;
             }
-            let body = m.body.bytes();
+            let body = m.body.bytes(arena);
             if REL_HDR + body.len() <= room {
                 put_rel(&mut inline, m.seq, body);
                 room -= REL_HDR + body.len();
@@ -1276,8 +1443,19 @@ pub fn send_tick_direct(s: &Session, events: &[u8], bcast: &[Arc<Vec<u8>>], rel:
         }
         if n_inline > 0 {
             let at = last + DATA_HDR;
-            dg.buf.splice(at..at, inline);
+            if lean_inline {
+                // open a gap after the last datagram's header and copy them in
+                let (old, k) = (dg.buf.len(), inline.len());
+                dg.buf.resize(old + k, 0);
+                dg.buf.copy_within(at..old, at + k);
+                dg.buf[at..at + k].copy_from_slice(&inline);
+            } else {
+                dg.buf.splice(at..at, std::mem::take(&mut inline));
+            }
             set_nrel(&mut dg.buf, last + DATA_HDR - 2, n_inline);
+        }
+        if lean_inline {
+            tx.inline = inline;
         }
         if let Some(mut pk) = pk {
             set_nrel(&mut pk.buf, pk.nrel_at, pk.n);
@@ -1300,15 +1478,42 @@ pub fn send_tick_direct(s: &Session, events: &[u8], bcast: &[Arc<Vec<u8>>], rel:
         }
         let bytes = (relbuf.len() + dg.buf.len()) as u64;
         if total <= max_segs() {
-            tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: relbuf, buf2: dg.buf, segs: total }, stats);
+            tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: relbuf, buf2: dg.buf, segs: total, raw: None }, stats);
+        } else if lean_tx(LEAN_SPLIT) {
+            // too many segments for one message: several messages, each a slice of
+            // relbuf + dg.buf cut where the copied version would cut. The last one
+            // owns both buffers; the earlier ones are sent before it (same queue,
+            // in order), so the slices stay valid.
+            #[cfg(test)]
+            testkit::SLICED.fetch_add(1, Ordering::Relaxed);
+            let step = max_segs() * DGRAM_MAX;
+            let (r, all) = (relbuf.len(), relbuf.len() + dg.buf.len());
+            let (rp, dp) = (relbuf.as_ptr() as usize, dg.buf.as_ptr() as usize);
+            let mut a = 0;
+            while a < all {
+                let b = (a + step).min(all);
+                let p1 = if a < r { (rp + a, b.min(r) - a) } else { (0, 0) };
+                let p2 = if b > r {
+                    let from = a.max(r) - r;
+                    (dp + from, b - r - from)
+                } else {
+                    (0, 0)
+                };
+                let segs = (b - a).div_ceil(DGRAM_MAX);
+                let (ob, ob2) = if b == all { (std::mem::take(&mut relbuf), std::mem::take(&mut dg.buf)) } else { (Vec::new(), Vec::new()) };
+                tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: ob, buf2: ob2, segs, raw: Some([p1, p2]) }, stats);
+                a = b;
+            }
         } else {
             // too many segments for one message: send in slices
+            #[cfg(test)]
+            testkit::SLICED.fetch_add(1, Ordering::Relaxed);
             let all = [relbuf.as_slice(), dg.buf.as_slice()].concat();
             for chunk in all.chunks(max_segs() * DGRAM_MAX) {
                 let segs = chunk.len().div_ceil(DGRAM_MAX);
                 let mut b = tx.buf();
                 b.extend_from_slice(chunk);
-                tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: b, buf2: Vec::new(), segs }, stats);
+                tx.push(s.sock, Out { key: s.id, sock: s.sock, addr: s.addr, buf: b, buf2: Vec::new(), segs, raw: None }, stats);
             }
             tx.pool.push(dg.buf);
             if relbuf.capacity() > 0 {
@@ -1342,3 +1547,111 @@ fn drain_errors(sock: &MioUdp) {
 
 #[cfg(not(target_os = "linux"))]
 fn drain_errors(_sock: &MioUdp) {}
+
+/// Test and benchmark hooks: sockets and sessions without handshakes, and a
+/// way to capture (or skip) what `send_batch` would hand the kernel.
+#[cfg(test)]
+pub mod testkit {
+    use super::*;
+    /// skip the syscall (to time the build alone)
+    pub static NOSEND: AtomicBool = AtomicBool::new(false);
+    /// clients sent in several messages (over --gso-segs) by send_tick_direct
+    pub static SLICED: AtomicU64 = AtomicU64::new(0);
+    /// per session id: every byte it would have been sent, in order
+    pub static CAPTURE: Mutex<Option<HashMap<u32, Vec<u8>>>> = Mutex::new(None);
+
+    /// Bind `n` server sockets (once per process; later calls reuse them).
+    pub fn sockets(n: usize) -> usize {
+        if SOCKETS.get().is_none() {
+            let mut socks = Vec::new();
+            for _ in 0..n {
+                let s = UdpSocket::bind("0.0.0.0:0").unwrap();
+                s.set_nonblocking(true).unwrap();
+                set_buffers(&s);
+                socks.push(s);
+            }
+            let _ = SOCKETS.set(socks);
+        }
+        super::sockets().len()
+    }
+
+    pub fn session(id: u32, sock: usize, addr: SocketAddr) -> Arc<Session> {
+        Arc::new(Session {
+            id,
+            addr,
+            sock,
+            kill: AtomicBool::new(false),
+            peer_ack: AtomicU32::new(0),
+            recv_next: AtomicU32::new(0),
+            st: Mutex::new(SessState::default()),
+        })
+    }
+
+    /// The client acked everything sent so far.
+    pub fn ack_all(s: &Session) {
+        let next = s.st.lock().unwrap().next_seq;
+        s.peer_ack.store(next, Ordering::Relaxed);
+    }
+
+    /// Called by `send_batch`: true if the batch was captured or skipped.
+    pub(super) fn intercept(q: &[Out]) -> Option<(usize, usize)> {
+        let bytes: usize = q.iter().map(|o| o.parts().0.len() + o.parts().1.len()).sum();
+        let mut cap = CAPTURE.lock().unwrap();
+        if let Some(m) = cap.as_mut() {
+            // what the kernel makes of each message: GSO cuts it every DGRAM_MAX
+            // bytes, so record each datagram with its length
+            for o in q {
+                let e = m.entry(o.key).or_default();
+                let (p1, p2) = o.parts();
+                let all = [p1, p2].concat();
+                for d in all.chunks(DGRAM_MAX) {
+                    e.extend_from_slice(&(d.len() as u16).to_le_bytes());
+                    e.extend_from_slice(d);
+                }
+            }
+            return Some((0, bytes));
+        }
+        drop(cap);
+        NOSEND.load(Ordering::Relaxed).then_some((0, bytes))
+    }
+}
+
+#[cfg(test)]
+mod lean_tests {
+    use super::*;
+
+    /// The `--tx-lean` arena keeps unacked bodies intact through partial acks,
+    /// compactions and full drains.
+    #[test]
+    fn arena_survives_partial_acks() {
+        let mut st = SessState::default();
+        let mut want: VecDeque<(u32, Vec<u8>)> = VecDeque::new();
+        let mut x = 7u32;
+        for round in 0..400u32 {
+            for _ in 0..(round % 5) {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let len = 1 + (x >> 20) as usize % 1300;
+                let body: Vec<u8> = (0..len).map(|i| (i as u32 ^ x) as u8).collect();
+                let b = st.arena.push(&body);
+                st.out_bytes += body.len();
+                st.out.push_back(RelOut { seq: st.next_seq, body: b, sent_tick: NEVER });
+                want.push_back((st.next_seq, body));
+                st.next_seq += 1;
+            }
+            // ack a varying part of the backlog (sometimes all of it)
+            let ack = if round % 7 == 0 { st.next_seq } else { st.next_seq.saturating_sub(round % 11) };
+            st.pop_acked(ack);
+            while want.front().is_some_and(|(s, _)| *s < ack) {
+                want.pop_front();
+            }
+            assert_eq!(st.out.len(), want.len());
+            assert_eq!(st.out_bytes, want.iter().map(|w| w.1.len()).sum::<usize>());
+            for (m, (s, b)) in st.out.iter().zip(&want) {
+                assert_eq!(m.seq, *s);
+                assert_eq!(m.body.bytes(&st.arena), &b[..]);
+            }
+            // never more than about twice the live bytes (plus the compaction slack)
+            assert!(st.arena.buf.len() <= 2 * st.out_bytes + 4096 + 1300 * 4);
+        }
+    }
+}

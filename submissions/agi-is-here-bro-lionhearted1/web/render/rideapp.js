@@ -20,7 +20,7 @@
 //   surge.setDrop({ x, y, name })                   a spot picked on the map becomes the destination
 //   hud.open('ride')                                opens the pad on the app
 // The app only shows and reports; prices, who may ride and where the ride ends are the game's call.
-import { dropPoint, onMainRoad, vehicleFor, rideState, rideTimes, roadPath } from './rides.js';
+import { dropPoint, onMainRoad, vehicleFor, rideReady, rideState, rideTimes, roadPath } from './rides.js';
 import { Minimap } from './minimap.js';
 import { sfx } from './sfx.js';
 
@@ -128,6 +128,7 @@ export function installRideApp(hud, opts = {}) {
 
   const plan = () => opts.plan && opts.plan(), me = () => (opts.me && opts.me()) || { x: 0, y: 0 }, rank = () => (opts.rank && opts.rank()) || 0;
   const places = () => (opts.places && opts.places()) || [];
+  const clock = () => opts.clock?.() ?? Date.now() / 1000;
   const carOk = () => { const p = plan(), m = me(); return !!(p && onMainRoad(p, m.x, m.y)); };
   const fleet = () => (opts.vehicles && opts.vehicles()) || null;
   const pick = () => { const v = fleet(); if (!v || !v.length) return null; const ok = x => x.mode === 'fly' || carOk();
@@ -135,7 +136,8 @@ export function installRideApp(hud, opts = {}) {
   const target = mode => { const p = plan(); return p && app.dest ? dropPoint(p, app.dest, mode) : null; };
 
   function tripHtml(r) {
-    const t = Date.now() / 1000, st = rideState(r, t), tm = rideTimes(r), fly = r.mode === 'fly', who = DRIVERS[hash(r.startAt) % DRIVERS.length];
+    if (!rideReady(r)) return '<div class="sg-trip"><div class="big">Preparing your ride…</div></div>';
+    const t = clock(), st = rideState(r, t), tm = rideTimes(r), fly = r.mode === 'fly', who = DRIVERS[hash(r.startAt) % DRIVERS.length];
     const stars = (4.7 + (hash(r.id + 'r') % 30) / 100).toFixed(2), name = fleet()?.find(v => v.type === r.type)?.name || (fly ? CLASS.fly[Math.min(4, r.rank | 0)] : CLASS.drive[Math.min(4, r.rank | 0)]);
     const ph = st.phase, k = /arrive|open$/.test(ph) ? 'arrive' : /board|close$/.test(ph) ? 'board' : /drive|takeoff|cruise|land/.test(ph) ? 'drive' : 'exit';
     if (app.phase && app.phase !== k && app.rideId === r.id) sfx.play(k === 'board' ? 'select' : k === 'exit' ? 'notify' : 'cursor', { gap: 500 });   // hop in, you're here
@@ -207,9 +209,9 @@ export function installRideApp(hud, opts = {}) {
     app.dest = { x: w.x, y: w.y, name: '' }; app.tapped = w; app.view = null; sfx.play('pin'); hud.render(); });   // then fit the trip, so the pin and route show
   mapCv.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); zoom(e.deltaY < 0 ? 'in' : 'out'); }, { passive: false });
   function mapState() {
-    const t = Date.now() / 1000, r = opts.ride && opts.ride(), live = places().find(p => p.tag === 'LIVE'), hotspot = live && { x: live.x, y: live.y };
-    if (r) { const st = rideState(r, t), end = r.path[r.path.length - 1];
-      return { view: app.view, mode: r.mode, route: r.mode === 'fly' ? [r.from, end] : [r.from, ...r.path], pin: end, car: { ...st.vehicle, fly: r.mode === 'fly' }, hotspot, t }; }
+    const t = clock(), r = opts.ride && opts.ride(), live = places().find(p => p.tag === 'LIVE'), hotspot = live && { x: live.x, y: live.y };
+    if (r) { const vehicle = rideReady(r) ? rideState(r, t).vehicle : r.from, end = r.path[r.path.length - 1];
+      return { view: app.view, mode: r.mode, route: r.mode === 'fly' ? [r.from, end] : [r.from, ...r.path], pin: end, car: { ...vehicle, fly: r.mode === 'fly' }, hotspot, t }; }
     const m = me(), to = target(app.mode), p = plan();
     let route = null;
     if (to && p) { const k = [app.mode, Math.round(m.x / 25), Math.round(m.y / 25), Math.round(to.x), Math.round(to.y)].join();
@@ -221,7 +223,7 @@ export function installRideApp(hud, opts = {}) {
 
   // Keep the trip screen live (ETA, progress) and redraw when a ride starts or ends, without touching hud.js's loops.
   let lastKey = '';
-  const key = () => { const r = opts.ride && opts.ride(); return r ? 'r' + r.startAt + Math.floor(Date.now() / 500) : 'n' + carOk(); };
+  const key = () => { const r = opts.ride && opts.ride(); return r ? 'r' + r.startAt + ':' + rideReady(r) + ':' + Math.floor(clock() * 2) : 'n' + carOk(); };
   const loop = () => { if (hud.isOpen && hud.tab === 'ride' && key() !== lastKey && !drag) hud.render(); drawMap(); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
 
   app.setDrop = d => { if (d) sfx.play('pin'); app.dest = d ? { x: d.x, y: d.y, name: d.name } : null; app.tapped = d && { x: d.x, y: d.y }; app.view = null; if (d && d.mode) app.mode = d.mode; if (hud.tab === 'ride') hud.render(); };
