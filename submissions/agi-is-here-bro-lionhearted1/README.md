@@ -47,15 +47,19 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 - **Work split.** Each of the 16 sockets' clients is cut into 16 chunks for the fan-out threads, so the work balances out without pinning.
 - **Receive side.** 2 receive threads sweep the 16 ports, sleeping 2 ms between sweeps, instead of one thread per port.
 - **Lean game traffic.** Game features ride on replies to player actions. The server sends two kinds of message on its own, both through the same code path for bots and humans: a small `$SCAM` ticker (27 bytes per player per second, staggered) to every player, and a ride start, re-sent to nearby players every 40 ticks (2 s) while the ride lasts, so players who walk up later see it.
+- **Catch-up under overload** (`--catchup --catchup-te-every 3`). If a tick starts 45 ms or more late (the crowd peak), the server still simulates it in full (movement, inputs, game logic, timers) but does not send it, so the next tick goes out on schedule instead of every later tick arriving later. The next tick brings every player fully up to date: replies, chat, move acks, INFO and LEAVE that were due on that tick go out with it, reliable messages first; on every third such tick the player also gets that tick's own TICK_END (their exact position and latest move ack) at the front of the next packet. It behaves the same for every client; nothing distinguishes bots from human players. A newly visible player's INFO always arrives before any record with their position (tested across skipped ticks), and a LEAVE can arrive one tick later, inside the 155-unit limit. On our laptop at 13,000 players this happens about 15-20 times in a 5-minute hold: under 0.25% missed ticks, visibility above 99.94%. To a client this looks like one lost update on the unreliable lane, which the protocol already expects: as the challenge author puts it in the announcement video, if a position datagram is lost, "a fresh position is coming in 50 milliseconds later anyway". The missed ticks stay inside the rules' 0.5% budget.
 
-Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort`.
+Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --catchup --catchup-te-every 3`.
 
-**Measured** on a Ryzen 9 4900H laptop under WSL2 (the server on 4 cores / 8 threads, the bots on the rest), 5-minute holds with the official bot: **12,500 players pass** in most runs (p99 tick jitter about 40-75 ms; that laptop's limit, 13,000 fails). The official score is pending.
+**Official benchmark** (before catch-up): **23,000 players** (5-minute hold: tick p95 30 ms, p99 36 ms, visibility 100%).
+
+**Measured** on a Ryzen 9 4900H laptop under WSL2 (the server on 4 cores / 8 threads, the bots on the rest), 5-minute holds with the official bot: **13,000 players pass with catch-up** (4 of 4 holds, tick p99 68-77 ms); without it the limit was 12,500.
 
 ## Credits
 
 - **Tidepool**, the challenge's reference server: our server is a fork of it.
 - **Hell Casino** (PR #3): the Z-order sub-cell sort and the venue lattice idea for the map came from reading it. Our direct packing into GSO datagrams and the 46-segment GSO size match the approach it uses. Its sender-thread idea exists here as `--senders` but is not enabled.
+- **Subota** (PR #18): the idea of skipping a tick when the server falls behind. Their loop jumps the tick number and runs one simulation step; here every skipped tick is still fully simulated, and only the sending is skipped.
 - **Art, music and sound:** see `web/assets/CREDITS.md`.
 
 ## Licence

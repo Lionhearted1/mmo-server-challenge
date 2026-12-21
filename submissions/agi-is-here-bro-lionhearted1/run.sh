@@ -17,4 +17,4 @@ MAP=none
 cd "$ROOT"
 # our tuning; flags given to run.sh come first and win (the server reads a flag's first occurrence)
 exec ./target/release/tide-server --port "${PORT:-7000}" --ports 16 --transport udp --terrain "$MAP" "$@" \
-  --fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort
+  --fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --catchup --catchup-te-every 3
