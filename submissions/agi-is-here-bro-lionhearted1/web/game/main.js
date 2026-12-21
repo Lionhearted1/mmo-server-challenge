@@ -24,11 +24,15 @@ import { setDayLength } from '../render/shaders.js';
 import { EmoteBar } from '../render/emotes.js';
 import { MEMES } from '../render/memes.js';
 import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor } from '../render/rides.js';
+import { Replay } from './replay.js';
 
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 }, LAND_NEAR = 24;
 const HQ_ROOMS = ['basement', 'cafe', 'cowork', 'penthouse', 'volcano'], STAFF = ['intern', 'dev', 'prompt', 'hr'];
 const WORLD = 10000, TICK_MS = 50, SPEED = 100;
+// ?smoothturn=1: own-player prediction replays the moves the server hasn't applied yet (replay.js), and your sprite
+// faces the way you steer; off by default
+const SMOOTH_TURN = new URLSearchParams(location.search).get('smoothturn') === '1';
 const COLD_EMAIL = ['Left on read.', 'A polite "not a fit right now".', 'They want a coffee chat!', 'A partner replied personally!', 'Term sheet energy!', 'A16-something wants a call!'];
 
 class App {
@@ -51,7 +55,12 @@ class App {
     // round trip from a MOVE to the tick that acknowledges it: how far ahead of the server our own prediction may run
     this.rtt = 0; this.moveAt = null;
     const move = this.net.move.bind(this.net);
-    this.net.move = (seq, dx, dy) => { this.moveAt = { seq, at: performance.now() }; move(seq, dx, dy); };
+    this.replay = SMOOTH_TURN ? new Replay({ speed: SPEED, world: WORLD, tickMs: TICK_MS }) : null;
+    this.net.move = (seq, dx, dy) => {
+      this.moveAt = { seq, at: performance.now() };
+      this.replay?.sent(seq, dx, dy, this.moveAt.at);
+      move(seq, dx, dy);
+    };
     this.pitch = new PitchGame(this); this.poach = new PoachGame(this); this.duels = new Duels(this);
     this.miniEl = document.getElementById('mini'); this.pingEl = document.getElementById('ping'); this.mapTag = document.getElementById('maptag'); this.promptEl = document.getElementById('prompt');
     this.pad = new HypePad(this, lookFromName);
@@ -92,6 +101,7 @@ class App {
     this.me = { id: 0, x: 5000, y: 5000, rx: 5000, ry: 5000, flags: 0, name: '', look: 0, dir: 'down', ack: 0, ackAt: 0 };
     this.ents = new Map(); this.co = { cash: 0, rp: 0, rank: 0, oppSeed: 0, earned: 0 }; this.tick = 0; this.tickAt = performance.now();
     this.hot = null; this.opps = []; this.taken = new Set(); this.keys = new Set(); this.moveSeq = 0; this.sentDir = [0, 0];
+    if (this.replay) { this.replay.reset(); this.moveAt = null; this.rtt = 0; }
     this.minigame = null; this.active = null; this.useSeq = 0; this.full = false; this.lastAxis = 'x'; this.joy = null;
     this.pad.reset(); this.hud.set({ market: { scam: null } });
     this.ride = null; this.booking = null; this.owned = null; this.hqStats = null; this.staff = null; this.others = new Map(); this.layerSeq = 0; this.city?.setRides([]);
@@ -170,9 +180,11 @@ class App {
     on('leave', l => l.ids.forEach(id => this.ents.delete(id)));
     on('info', i => { const e = this.ents.get(i.id); if (e) e.name = i.name; else this.ents.set(i.id, { id: i.id, x: 0, y: 0, rx: NaN, ry: NaN, flags: 0, name: i.name }); });
     on('tickEnd', t => {
+      if (this.replay && ((t.tick - this.tick) | 0) < 0) return;
       this.setTick(t.tick); Object.assign(this.me, { x: t.x, y: t.y, flags: t.flags, ack: t.seq, ackAt: performance.now() });
       const m = this.moveAt;
       if (m && t.seq === m.seq) { const sample = performance.now() - m.at; this.rtt = this.rtt ? this.rtt * 0.8 + sample * 0.2 : sample; this.moveAt = null; }
+      this.replay?.ack(t.seq, t.x, t.y, performance.now(), this.rtt, t.tick);
     });
     on('hotspot', h => { const moved = this.hot && (this.hot.x !== h.x || this.hot.y !== h.y); this.hot = h; if (moved) this.chat.push({ kind: 'system', text: 'Demo Day moved! Check the map (M).' }); });
     on('result', r => this.ui.toast(`Cold email: ${COLD_EMAIL[r.outcome] || 'sent.'}`, r.outcome >= 3 ? 'gold' : 'info'));
@@ -494,8 +506,9 @@ class App {
     if (now - (this.pingShownAt || 0) > 500) { this.pingShownAt = now; this.showPing(now - this.tickAt); }
     const k = 1 - Math.exp(-dt * 14), me = this.me;
     if (this.ride) { this.autopilot(); const at = this.ride && rideState(this.ride, this.clock()).rider; if (at) { me.rx = at.x; me.ry = at.y; } }
-    else { this.steer(); this.predict(dt); }
-    const list = [{ id: me.id, x: me.rx, y: me.ry, flags: me.flags, name: me.name, look: me.look }];
+    else { this.steer(); if (this.replay) this.replay.step(me, dt, now, ...this.sentDir); else this.predict(dt); }
+    const list = [{ id: me.id, x: me.rx, y: me.ry, flags: me.flags, name: me.name, look: me.look,
+      face: this.replay && !this.ride && (this.sentDir[0] || this.sentDir[1]) ? me.dir : undefined }];
     for (const e of this.ents.values()) {
       if (Number.isNaN(e.rx)) continue;
       if (Math.abs(e.x - e.rx) > 60 || Math.abs(e.y - e.ry) > 60) { e.rx = e.x; e.ry = e.y; }
