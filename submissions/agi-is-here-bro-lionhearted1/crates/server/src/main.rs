@@ -12,7 +12,8 @@
 //!   --senders N   UDP only: N threads do the sendmmsg calls (0 = fan-out workers send inline)
 //!   --terrain P   core terrain map (docs/CORE.md -> Terrain), default terrain.txt (our city);
 //!                 `none` = the open map. Pass the same file to tide-bot --terrain.
-//!   --fan F       stagger (default, see fan.rs), viewer or history
+//!   --fan F       stagger (default, see fan.rs), viewer, history, or v2 (fan2.rs and tx2.rs:
+//!                 one sorted table, one send buffer per worker; UDP, inline sends)
 //!   --lists L     stagger: narrow (default, 4-byte entries) or wide (8-byte)
 //!   --pack P      stagger over UDP: direct (default, records straight into datagrams) or copy
 //!   --order O     slot (default) or cell (viewers in grid-cell order)
@@ -26,6 +27,7 @@
 //!   --fan viewer  stagger by viewer, interior cells as block copies (fan.rs)
 //!   --split S     player (default), socket (one thread per UDP socket's clients) or
 //!                 chunks (each socket's clients in --chunks N pieces, default 4)
+//!   --steady      send clients in the same order every tick (--split socket|chunks; v2 always does)
 //!   --pin         pin the fan-out threads to CPUs (Linux); --no-pin overrides it
 //!   --send-queue N  with --senders: batches each sender's queue holds before workers wait (default 16)
 //!   --cost-split  cut the chunked fan-out's tasks by last tick's cost, costliest first
@@ -47,6 +49,7 @@
 
 mod game;
 mod simd;
+mod simd3;
 mod net;
 mod udp;
 
@@ -115,6 +118,10 @@ fn main() {
 
     raise_fd_limit();
     let fan_cfg = game::fan::Cfg::from_args(arg);
+    if (fan_cfg.v2 || fan_cfg.v3) && (!udp || senders > 0 || udp::deferred()) {
+        eprintln!("--fan v2 and v3 need UDP and inline sends (no --transport tcp, --senders, --send after, --release-ms or --pace)");
+        std::process::exit(2);
+    }
     let pin = fan_cfg.pin;
     rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
@@ -133,6 +140,12 @@ fn main() {
     } else {
         net::start(&bind, port..port + nports, io, stats.clone()).expect("failed to listen")
     };
+    if fan_cfg.v2 || fan_cfg.v3 {
+        if let Err(e) = udp::tx2::enable_gso() {
+            eprintln!("--fan v2 and v3 need UDP GSO (UDP_SEGMENT): {e}");
+            std::process::exit(1);
+        }
+    }
     eprintln!(
         "agi-is-here-bro server on {bind}:{port}-{} ({}) | io threads {} | fan-out threads {workers} | hotspot seed {seed}",
         port + nports - 1,
@@ -179,6 +192,13 @@ fn main() {
     world.release = release.map(std::time::Duration::from_millis);
     world.pace = pace.map(|(a, b)| (std::time::Duration::from_millis(a), std::time::Duration::from_millis(b)));
     world.cost_split = std::env::args().any(|a| a == "--cost-split");
+    let simd_level = if world.fan.v3 {
+        simd3::init()
+    } else if world.fan.v2 {
+        simd::wide(simd_level)
+    } else {
+        simd_level
+    };
     eprintln!(
         "fan-out: {} | simd-level {simd_level} | gso-segs {gso_segs} batch {batch} rx-pace {rx_pace_ms} ms rx-batch {rx_batch} tx-wait {tx_wait_us} us | send {}{}",
         world.fan.describe(),

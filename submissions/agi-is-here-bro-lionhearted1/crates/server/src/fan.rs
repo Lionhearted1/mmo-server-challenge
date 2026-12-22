@@ -46,6 +46,14 @@ pub const QUARANTINE: u32 = 8;
 /// Fan-out options, from the server's command line.
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
+    /// `--fan v2`: the crowd fan-out in fan2.rs and udp/tx2.rs (the other options
+    /// here, except `chunks`, don't apply to it)
+    pub v2: bool,
+    /// `--fan v3`: v2 with cheaper tests and copies (fan3.rs, udp/tx3.rs, simd3.rs)
+    pub v3: bool,
+    /// `--steady`: with `--split socket|chunks`, send clients in the same order every
+    /// tick (by slot, tasks taken from a counter); `--fan v2` always does
+    pub steady: bool,
     /// `--fan viewer`: stagger by viewer
     pub by_viewer: bool,
     /// `--fan history`: by viewer, with no per-viewer sets (see [`build_history`])
@@ -93,13 +101,18 @@ impl Cfg {
             }
         }
         let fan = arg("--fan");
-        if let Some(f) = fan.as_deref().filter(|f| !matches!(*f, "stagger" | "viewer" | "history")) {
-            eprintln!("--fan: expected stagger, viewer or history, got {f}");
+        if let Some(f) = fan.as_deref().filter(|f| !matches!(*f, "stagger" | "viewer" | "history" | "v2" | "v3")) {
+            eprintln!("--fan: expected stagger, viewer, history, v2 or v3, got {f}");
             std::process::exit(2);
         }
         let by_history = fan.as_deref() == Some("history");
         let by_viewer = by_history || fan.as_deref() == Some("viewer");
+        let v2 = fan.as_deref() == Some("v2");
+        let v3 = fan.as_deref() == Some("v3");
         Cfg {
+            v2,
+            v3,
+            steady: std::env::args().any(|a| a == "--steady"),
             by_viewer,
             by_history,
             by_socket: matches!(arg("--split").as_deref(), Some("socket") | Some("chunks")),
@@ -124,10 +137,16 @@ impl Cfg {
             direct: pick(arg, "--pack", "direct", "copy", true),
             cell_order: pick(arg, "--order", "cell", "slot", false),
             build_fast: std::env::args().any(|a| a == "--build-fast"),
-            info_table: std::env::args().any(|a| a == "--info-table"),
+            info_table: v2 || v3 || std::env::args().any(|a| a == "--info-table"),
         }
     }
     pub fn describe(&self) -> String {
+        if self.v3 {
+            return format!("fan v3, {} chunks per socket", self.chunks);
+        }
+        if self.v2 {
+            return format!("fan v2, {} chunks per socket", self.chunks);
+        }
         let tail = format!(
             "split {}, pin {}, keep {}, simd {}, prefetch {}, zsort {}",
             if self.chunks > 1 { format!("chunks x{}", self.chunks) } else if self.by_socket { "socket".into() } else { "player".into() },
@@ -137,6 +156,7 @@ impl Cfg {
             if self.prefetch { "on" } else { "off" },
             if self.zsort { "on" } else { "off" }
         );
+        let tail = tail + if self.steady { ", steady order" } else { "" };
         let tail = tail + if self.build_fast { ", build-fast on" } else { "" } + if self.info_table { ", info-table on" } else { "" };
         if self.by_viewer {
             let mode = if self.by_history { "history (leave at 150)" } else { "viewer" };
@@ -451,6 +471,13 @@ fn finish<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: &mut 
 
 static KIND_BYTES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// Add to the bytes sent per frame kind (info, leave, chat, tick end).
+pub fn count_kinds(n: [u64; 4]) {
+    for (a, n) in KIND_BYTES.iter().zip(n) {
+        a.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub fn kind_totals() -> [u64; 4] {
     std::array::from_fn(|i| KIND_BYTES[i].load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -663,6 +690,10 @@ fn viewer_ring<R: Recs>(v: usize, view: &mut View, c: &FanCtx, tl: &mut Tl, rs: 
 static SURVEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Surveys done so far, counted in batches of 32 per worker (for the slow-tick log).
+pub fn count_surveys(n: u64) {
+    SURVEYS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn surveys() -> u64 {
     SURVEYS.load(std::sync::atomic::Ordering::Relaxed)
 }

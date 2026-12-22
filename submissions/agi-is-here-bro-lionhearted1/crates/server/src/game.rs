@@ -26,6 +26,10 @@ use company::{Company, DuelMatch};
 
 #[path = "fan.rs"]
 pub mod fan;
+#[path = "fan2.rs"]
+mod fan2;
+#[path = "fan3.rs"]
+mod fan3;
 #[cfg(test)]
 #[path = "fanbench.rs"]
 mod fanbench;
@@ -124,7 +128,7 @@ impl Grid {
 }
 
 #[inline(always)]
-fn pf<T>(p: *const T) {
+pub fn pf<T>(p: *const T) {
     #[cfg(target_arch = "x86_64")]
     // SAFETY: a prefetch is a hint and never faults, whatever the address
     unsafe {
@@ -223,6 +227,10 @@ pub struct World {
     /// last tick's fan-out worker busy time (max, mean, min) in ns
     busy: (u64, u64, u64),
     pub fan: fan::Cfg,
+    /// `--fan v2`: its table and per-client send state
+    v2: fan2::State,
+    /// the same for `--fan v3`
+    v3: fan3::State,
     next_id: u32,
     conn_slot: HashMap<u32, usize>,
     pending: HashMap<u32, (Peer, u32)>,
@@ -354,7 +362,9 @@ impl World {
             retired: Vec::new(),
             riders: Vec::new(),
             busy: (0, 0, 0),
-            fan: fan::Cfg { by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false, build_fast: false, info_table: false },
+            v2: Default::default(),
+            v3: Default::default(),
+            fan: fan::Cfg { v2: false, v3: false, steady: false, by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false, build_fast: false, info_table: false },
             next_id: 1,
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
@@ -413,6 +423,8 @@ impl World {
             self.sock_of.push(NO_SOCK);
             self.cost.push(0);
             self.views.push(View::default());
+            self.v2.clients.push(Default::default());
+            self.v3.clients.push(Default::default());
             self.alive.len() - 1
         })
     }
@@ -444,6 +456,12 @@ impl World {
             _ => NO_SOCK,
         };
         self.cost[slot] = 0;
+        if let (true, Peer::Udp(s)) = (self.fan.v2, &shared) {
+            self.v2.clients[slot] = crate::udp::tx2::Client::new(s);
+        }
+        if let (true, Peer::Udp(s)) = (self.fan.v3, &shared) {
+            self.v3.clients[slot] = crate::udp::tx3::Client::new(s);
+        }
         self.peers[slot] = Some(shared);
         self.players[slot] = Some(Player { conn, use_total: 0, last_use: None, chat_ready: 0, co: Company::new(self.tick) });
         self.conn_slot.insert(conn, slot);
@@ -497,6 +515,12 @@ impl World {
     fn crowd_near(&self, x: f32, y: f32) -> u32 {
         let (cx, cy) = cell_xy(x, y);
         let r = 12;
+        if self.fan.v3 {
+            return self.v3.table.count(cx.saturating_sub(r), (cx + r + 1).min(GRID), cy.saturating_sub(r), (cy + r + 1).min(GRID));
+        }
+        if self.fan.v2 {
+            return self.v2.table.count(cx.saturating_sub(r), (cx + r + 1).min(GRID), cy.saturating_sub(r), (cy + r + 1).min(GRID));
+        }
         let mut n = 0;
         for gy in cy.saturating_sub(r)..(cy + r + 1).min(GRID) {
             let row = gy * GRID;
@@ -509,6 +533,8 @@ impl World {
     fn remove_player(&mut self, slot: usize) {
         self.leave_games(slot);
         self.peers[slot] = None;
+        self.v2.clients[slot] = Default::default();
+        self.v3.clients[slot] = Default::default();
         self.sock_of[slot] = NO_SOCK;
         if let Some(p) = self.players[slot].take() {
             self.conn_slot.remove(&p.conn);
@@ -692,6 +718,12 @@ impl World {
     // ------------------------------------------------------------ fan-out
 
     fn encode_and_grid(&mut self) {
+        if self.fan.v2 {
+            return self.encode_v2();
+        }
+        if self.fan.v3 {
+            return self.encode_v3();
+        }
         let n = self.alive.len();
         let tick = self.tick;
         let (history, zsort) = (self.fan.by_history, self.fan.zsort);
@@ -816,6 +848,12 @@ impl World {
     }
 
     fn fanout(&mut self, stats: &NetStats) -> u64 {
+        if self.fan.v2 {
+            return self.fanout_v2(stats);
+        }
+        if self.fan.v3 {
+            return self.fanout_v3(stats);
+        }
         // the tick's broadcast bytes, shared by every connection without copying
         let bcast = Arc::new(std::mem::take(&mut self.bcast));
         let bchunks = if self.udp { crate::udp::chunk_broadcast(&bcast) } else { Vec::new() };
@@ -865,7 +903,12 @@ impl World {
                 l.clear();
             }
             let mut seen = vec![false; self.views.len()];
-            for &q in &self.grid.items {
+            // `--steady`: by slot, so that a client keeps its place from tick to tick
+            let mut by_slot = Vec::new();
+            if cfg.steady {
+                by_slot.extend((0..self.alive.len() as u32).filter(|&q| self.alive[q as usize]));
+            }
+            for &q in if cfg.steady { &by_slot } else { &self.grid.items } {
                 if std::mem::replace(&mut seen[q as usize], true) {
                     eprintln!("tick {}: slot {q} listed twice in the grid, skipped", self.tick);
                     continue;
@@ -916,10 +959,7 @@ impl World {
             let pv = &pv;
             let pc = fan::Ptr::new(&mut self.cost);
             let pc = &pc;
-            let n = tasks
-                .par_iter()
-                .with_max_len(1)
-                .map(|&(_, sock, a, b)| {
+            let task = |&(_, sock, a, b): &(u64, usize, usize, usize)| {
                     let t0 = Instant::now();
                     let mut t = t0;
                     let mut n = 0;
@@ -939,8 +979,21 @@ impl World {
                     let i = rayon::current_thread_index().unwrap_or(0) % BUSY_SLOTS;
                     BUSY_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     n
-                })
-                .sum::<u64>();
+                };
+            let n = if cfg.steady {
+                // tasks start in list order, whatever each one costs
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let work = |_: rayon::BroadcastContext| {
+                    let mut n = 0;
+                    while let Some(t) = tasks.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        n += task(t);
+                    }
+                    n
+                };
+                rayon::broadcast(work).into_iter().sum::<u64>()
+            } else {
+                tasks.par_iter().with_max_len(1).map(task).sum::<u64>()
+            };
             let busy: Vec<u64> = (0..rayon::current_num_threads().min(BUSY_SLOTS)).map(|i| BUSY_NS[i].swap(0, Ordering::Relaxed)).collect();
             let (max, min) = (busy.iter().copied().max().unwrap_or(0), busy.iter().copied().min().unwrap_or(0));
             self.busy = (max, busy.iter().sum::<u64>() / busy.len().max(1) as u64, min);
@@ -1080,6 +1133,17 @@ struct Prof {
     busy: (u64, u64, u64),
     late: u64,
     bytes: u64,
+    /// every tick's length, ms (for its percentiles)
+    all: Vec<f32>,
+}
+
+impl Prof {
+    /// "p50/p95/p99" of the tick length, ms.
+    fn percentiles(&mut self) -> String {
+        self.all.sort_unstable_by(f32::total_cmp);
+        let at = |p: usize| self.all.get(self.all.len().saturating_sub(1) * p / 100).copied().unwrap_or(0.0);
+        format!("{:.1}/{:.1}/{:.1}", at(50), at(95), at(99))
+    }
 }
 
 pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
@@ -1165,19 +1229,21 @@ pub fn run(mut w: World, ios: Vec<Arc<IoHandle>>, stats: Arc<NetStats>) {
         prof.send += t_send;
         prof.busy = (prof.busy.0 + w.busy.0, prof.busy.1 + w.busy.1, prof.busy.2 + w.busy.2);
         prof.worst = prof.worst.max(t3 - t0);
+        prof.all.push((t3 - t0).as_secs_f32() * 1e3);
         prof.bytes += bytes;
 
         if last_report.elapsed() >= Duration::from_secs(5) {
             let n = prof.ticks.max(1) as u32;
             let secs = last_report.elapsed().as_secs_f64();
             eprintln!(
-                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}",
+                "tick {} | online {} | avg sim {:.2}ms grid {:.2}ms fanout {:.2}ms (send phase {:.2}ms) | tick p50/p95/p99 {} ms | worst {:.2}ms | late {} | out {:.1} MB/s ({} B/player/s) | sendmmsg/tick {:.0} | workers busy max/mean/min {:.1}/{:.1}/{:.1} ms | padding {:.1}% | send lag max {:.1}ms | bytes info/leave/chat/tickend {} | conns +{} -{} slow-kicks {} udp-tx-drops {}",
                 w.tick,
                 w.online,
                 (prof.sim / n).as_secs_f64() * 1e3,
                 (prof.grid / n).as_secs_f64() * 1e3,
                 (prof.fan / n).as_secs_f64() * 1e3,
                 (prof.send / n).as_secs_f64() * 1e3,
+                prof.percentiles(),
                 prof.worst.as_secs_f64() * 1e3,
                 prof.late,
                 prof.bytes as f64 / secs / 1e6,

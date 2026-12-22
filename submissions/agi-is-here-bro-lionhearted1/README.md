@@ -40,26 +40,39 @@ The Demo Day hotspot only lands on layer-3 venue cells, and every venue cell als
 
 The per-tick fan-out (who sees whom, building every player's snapshot) dominates the cost, and our profiles show it is bound by memory stalls rather than arithmetic. Most changes cut cache misses and kernel calls:
 
-- **History fan-out.** Each player's view is updated from a ring of recent positions. Interior grid cells are copied as whole runs. Only the edge cells are tested per player, with AVX2 bitmask distance tests (8 at a time), and enter/leave events come only from bits that changed. Far players (50-155 units) are sent every 4th tick, staggered by id, as the core allows.
-- **Z-order inside cells.** Players are counting-sorted by grid cell with a 4 x 4 Z-order sub-cell key, so the players a viewer copies sit next to each other in memory.
-- **Prefetching.** While building one viewer's snapshot, the next viewers' state is prefetched.
-- **Direct packing and GSO.** Records are written straight into the final datagrams, and up to 46 datagrams leave per UDP GSO send (46 x 1,400 B fits in 64 KB), 16 clients per `sendmmsg`.
-- **Leaner fan-out.** The UDP path reuses send buffers, splits large GSO trains into slices of those buffers, and stages reliable messages in a per-session arena. Snapshots reuse the previous survey phase’s buffer size, and INFO frames are encoded once when players join. Linux tests verify that the optimized path produces the same datagrams.
-- **Work split.** Each of the 16 sockets' clients is cut into 16 chunks for the fan-out threads, so the work balances out without pinning.
+- **Fan-out v3 (`--fan v3`, used by `run.sh`).** Each tick, one table holds every player's 13-byte record, sorted by 25-unit row and then by x bucket. A viewer's circle cuts each row in one stretch: the middle is copied as one block without testing anyone, and only the ends are tested, 8 players at a time with AVX2. Each row is walked once per survey.
+- **Only possible crossings are checked.** Players can only have entered or left the view in a narrow band around where the viewer stood at its last survey, so enter/leave tests cover just that band. Far players (50-150 units) are sent every 4th tick, staggered by id, as the core allows.
+- **Steady send order.** The fan-out threads take tasks (socket x chunk) from one fixed list through an atomic counter, so each player is served at about the same moment every tick. Bots measure jitter against their own best moment, so this cuts jitter: on our laptop, median jitter at 13,000 players fell from 17-18 ms to 6-7 ms.
+- **Sending straight from the table.** When a datagram's records lie side by side in the table, the kernel reads them from there and only the 30-byte header is copied. Packets are written once, front to back, in a reused buffer per thread, and up to 46 datagrams leave per UDP GSO send.
+- **Reliable messages pre-framed.** INFO, LEAVE and chat are stored already framed in a per-client queue that only the fan-out touches, so no locks are needed. Linux tests compare every client's records, INFO, LEAVE and TICK_END with the earlier fan-out, tick by tick.
+- **Earlier fan-outs.** The previous history-based fan-out (`--fan history`) and an intermediate version (`--fan v2`) are still available for comparison.
 - **Receive side.** 2 receive threads sweep the 16 ports, sleeping 2 ms between sweeps, instead of one thread per port.
 - **Lean game traffic.** Game features ride on replies to player actions. The server sends two kinds of message on its own, both through the same code path for bots and humans: a small `$SCAM` ticker (27 bytes per player per second, staggered) to every player, and a ride start, re-sent to nearby players every 40 ticks (2 s) while the ride lasts, so players who walk up later see it.
 
-Flags (`run.sh`): `--fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --tx-lean --build-fast --info-table`.
+Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --tx-lean --build-fast --info-table`. Under `--fan v3`, the receive flags, `--split chunks --chunks 16` and `--gso-segs 46` apply; the others only tune the earlier fan-outs and are kept as tested. v3 always prefetches, picks AVX2 when the CPU has it, and sends in batches of up to 256 KB or 64 clients.
 
-**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). The new fan-out flags are pending an official rerun.
+**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). Fan-out v3 is pending an official run.
 
-**Measured** on a Ryzen 9 4900H laptop under WSL2 (server on 4 cores / 8 threads): with the new flags, 12,500 players passed (tick p99 42 ms), and 13,000 passed one of two 5-minute holds (p99 81 ms on the pass). All three holds had zero missed ticks and 100% visibility.
+**Measured** on a Ryzen 9 4900H laptop under WSL2, with the server and the bots sharing the machine: with fan-out v3, 13,000 players passed 9 of 10 five-minute holds (tick p99 34-69 ms on the passes; the one fail had p95 50 ms, at the limit), with zero missed ticks and 100% visibility. On the same build and night, `--steady` (the earlier fan-out with the same send order) also passed 2 of 2 (p99 52-83 ms), and v3's mean fan-out time was about 14% lower (28.3-28.4 ms against 32.4-33.8). At 13,500 the one v3 hold was voided because the bots ran out of CPU (tick p95 50 ms there, at the limit).
+
+**Progress** on the same laptop (5-minute holds, server and bots on one machine; rounds are our numbered test runs):
+
+| When | Round | Build | Laptop result |
+|---|---|---|---|
+| Dec 11 | 7 | early server | 10,000 passed 2 of 2 |
+| Dec 15 | 18b | before the final flags | 12,000 passed 4 of 5; 12,500 failed (p99 214 ms) |
+| Dec 19 | 22 + 23 | final pre-submission code | 12,500 passed 3 of 5 |
+| Dec 20 | 24 | original submission | 12,500 passed 2 of 3; official benchmark 23,000 |
+| Dec 20 | 25 | grid and load-shedding experiments | 13,000 passed 0 of 12 (p99 216-444 ms) |
+| Dec 21-22 | 27b + N3 | leaner fan-out flags | 12,500 passed 2 of 3; 13,000 about half the time; official ramp 24,500 (that run stopped before its holds) |
+| Dec 22 | 28 | steady send order, fan-out v2 | 13,000 passed 2 of 2 with each; 13,500 not passed |
+| Dec 23 | 29, 29b, 30, 31 | fan-out v3 | 13,000 passed 9 of 10 (p99 34-69 ms on the passes), zero missed ticks, 100% visibility |
 
 ## Conformance
 
-- Passes the official conformance check (`tide-bot --mode check`) and the official benchmark's checks.
+- Passes the official conformance check (`tide-bot --mode check`; v3: CONFORMANT at 200 players). The original submission passed the official benchmark's checks; v3 is pending an official run.
 - No special-casing: bots and human players go through the same code and receive the same messages.
-- (A possible nice-to-have we left out for now: skipping a tick's send when the server runs late, which stays within the rules' 0.5% missed-tick budget. We asked the organizer about it in [issue #21](https://github.com/arjaythedev/mmo-server-challenge/issues/21) and will only consider it if they confirm; no answer as of 22 Dec 2026.)
+- (A possible nice-to-have we left out for now: skipping a tick's send when the server runs late, which stays within the rules' 0.5% missed-tick budget. We asked the organizer about it in [issue #21](https://github.com/arjaythedev/mmo-server-challenge/issues/21) and will only consider it if they confirm; no answer as of 23 Dec 2026.)
 
 ## Credits
 

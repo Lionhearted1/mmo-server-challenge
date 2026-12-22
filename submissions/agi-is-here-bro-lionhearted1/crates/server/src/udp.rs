@@ -25,6 +25,11 @@ use std::time::{Duration, Instant};
 use tide::proto::{for_each_frame, parse_client, CMsg};
 use tide::udp::*;
 
+#[path = "tx2.rs"]
+pub mod tx2;
+#[path = "tx3.rs"]
+pub mod tx3;
+
 /// Resend an unacked reliable message after this many ticks (clients ack
 /// every 100 ms, so this only fires for real losses).
 const RESEND_TICKS: u32 = 5;
@@ -992,7 +997,10 @@ fn send_batch(sock: &UdpSocket, q: &[Out]) -> (usize, usize) {
     if let Some(r) = testkit::intercept(q) {
         return r;
     }
-    SEND_BUFS.with(|b| send_batch_with(sock, q, &mut b.borrow_mut()))
+    let r = SEND_BUFS.with(|b| send_batch_with(sock, q, &mut b.borrow_mut()));
+    #[cfg(test)]
+    testkit::log_sent(q.iter().map(|o| o.key));
+    r
 }
 
 #[cfg(target_os = "linux")]
@@ -1560,6 +1568,18 @@ pub mod testkit {
     /// per session id: every byte it would have been sent, in order
     pub static CAPTURE: Mutex<Option<HashMap<u32, Vec<u8>>>> = Mutex::new(None);
 
+    /// (session id, send finished) of every client sent, when switched on
+    pub static SENT: Mutex<Option<Vec<(u32, Instant)>>> = Mutex::new(None);
+    pub static LOG_SENT: AtomicBool = AtomicBool::new(false);
+    pub(super) fn log_sent(ids: impl Iterator<Item = u32>) {
+        if LOG_SENT.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            if let Some(v) = SENT.lock().unwrap().as_mut() {
+                v.extend(ids.map(|i| (i, now)));
+            }
+        }
+    }
+
     /// Bind `n` server sockets (once per process; later calls reuse them).
     pub fn sockets(n: usize) -> usize {
         if SOCKETS.get().is_none() {
@@ -1591,6 +1611,24 @@ pub mod testkit {
     pub fn ack_all(s: &Session) {
         let next = s.st.lock().unwrap().next_seq;
         s.peer_ack.store(next, Ordering::Relaxed);
+    }
+
+    /// Like `intercept`, for `--fan v2`: (session id, message) pairs cut every `seg` bytes.
+    pub(super) fn intercept_v2<'a>(msgs: impl Iterator<Item = (u32, &'a [u8])> + Clone, seg: usize) -> Option<(usize, usize)> {
+        let bytes: usize = msgs.clone().map(|m| m.1.len()).sum();
+        let mut cap = CAPTURE.lock().unwrap();
+        if let Some(c) = cap.as_mut() {
+            for (key, m) in msgs {
+                let e = c.entry(key).or_default();
+                for d in m.chunks(seg) {
+                    e.extend_from_slice(&(d.len() as u16).to_le_bytes());
+                    e.extend_from_slice(d);
+                }
+            }
+            return Some((0, bytes));
+        }
+        drop(cap);
+        NOSEND.load(Ordering::Relaxed).then_some((0, bytes))
     }
 
     /// Called by `send_batch`: true if the batch was captured or skipped.
