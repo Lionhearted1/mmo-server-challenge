@@ -1,7 +1,7 @@
 // Game screens (DOM, pixel style, built on the UI kit): title / start, settings, how to play, the Esc menu,
 // "connecting..." and "lost connection". Display only; the game client decides when to show them.
 //   const sc = new Screens({ ui, base: 'assets/' });
-//   const { name, look } = await sc.title();            // PLAY pressed with a valid company name; look = lookFromName(name)
+//   const { name, look } = await sc.title({ intro });   // PLAY pressed with a valid company name; look = lookFromName(name); intro: the first one, after the start screen
 //   sc.loading('Connecting to the city...'); sc.hideLoading();
 //   await sc.disconnected();                             // resolves when RECONNECT is pressed
 //   sc.menu(); sc.settings(); sc.help();                 // settings persist in localStorage; 'settings' event on change
@@ -16,6 +16,11 @@ const CSS = `
 .sc-title{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;font:16px KenneyPixel,monospace;-webkit-font-smoothing:none;
   background:radial-gradient(ellipse at center,rgba(29,43,58,.25) 0%,rgba(29,43,58,.75) 100%);transition:opacity .4s}
 .sc-title.out{opacity:0;pointer-events:none}
+.sc-title.intro .sc-logo{animation:sc-drop .7s cubic-bezier(.2,1.5,.4,1) .35s both,sc-bob 2.6s ease-in-out 1.05s infinite}
+.sc-title.intro .sc-card{animation:sc-rise .55s cubic-bezier(.2,1.2,.4,1) .55s both} .sc-title.intro .sc-foot{animation:sc-fade .5s ease .8s both}
+@keyframes sc-drop{0%{transform:translateY(-50px) scale(.9);opacity:0}100%{transform:none;opacity:1}}
+@keyframes sc-rise{0%{transform:translateY(40px);opacity:0}100%{transform:none;opacity:1}} @keyframes sc-fade{0%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.sc-title.intro .sc-logo,.sc-title.intro .sc-card,.sc-title.intro .sc-foot{animation:none}}
 .sc-logo{font:64px KenneyMini;line-height:64px;color:#fdbe53;text-shadow:4px 4px 0 #3f2631,-2px -2px 0 #3f2631,2px -2px 0 #3f2631,-2px 2px 0 #3f2631,0 8px 0 #c34b35;animation:sc-bob 2.6s ease-in-out infinite;text-align:center}
 .sc-logo small{display:block;font:16px KenneyMini;line-height:20px;color:#fff;text-shadow:2px 2px 0 #3f2631;margin-top:10px}
 @keyframes sc-bob{50%{transform:translateY(-6px)}}
@@ -42,7 +47,7 @@ const CSS = `
 `;
 
 export class Screens extends EventTarget {
-  constructor({ ui, base = 'assets/', title = 'AGI IS HERE, BRO', tagline = 'raise. poach. pivot. repeat.' }) {
+  constructor({ ui, base = 'assets/', title = 'AGI IS HERE, BRO', tagline = 'larp. raise. poach. repeat.' }) {
     super(); Object.assign(this, { ui, base, titleText: title, tagline }); const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     this.s = { ...DEFAULT_SETTINGS, ...(JSON.parse(localStorage.getItem(KEY) || '{}')) };
     installUiSounds({ base, volume: this.s.sfx });   // UI blips (render/sfx.js), at the 'Sound effects' volume
@@ -51,10 +56,10 @@ export class Screens extends EventTarget {
   get settingsNow() { return { ...this.s }; }
   /** Title screen over the live city. Your look comes from your name (looks.js), previewed as you type.
    *  Resolves { name, look } when PLAY is pressed with a valid name. */
-  async title({ name = localStorage.getItem('agiisherebro.name') || '', online = null, version = 'v0.1' } = {}) {
+  async title({ name = localStorage.getItem('agiisherebro.name') || '', online = null, version = 'v0.1', intro = false } = {}) {
     await this.ui.atlas;
     return new Promise(res => {
-      const el = document.createElement('div'); el.className = 'sc-title';
+      const el = document.createElement('div'); el.className = 'sc-title' + (intro ? ' intro' : '');
       el.innerHTML = `<div class="sc-logo">${esc(this.titleText)}<small>${esc(this.tagline)}</small></div>
         <div class="sc-card"><div class="sc-look"><span class="av"></span><span class="hint">your name picks your look</span></div>
           <input class="sc-name" maxlength="16" placeholder="Your company name" value="${esc(name)}" autocomplete="off" spellcheck="false"><div class="sc-err"></div>

@@ -26,6 +26,9 @@ use company::{Company, DuelMatch};
 
 #[path = "fan.rs"]
 pub mod fan;
+#[cfg(test)]
+#[path = "fanbench.rs"]
+mod fanbench;
 #[path = "company.rs"]
 mod company;
 #[path = "hypepad.rs"]
@@ -63,6 +66,9 @@ struct View {
     survey_tick: u32,
     survey_x: f32,
     survey_y: f32,
+    /// `--build-fast`: STATE datagram bytes sent at each tick % 4 (a viewer's
+    /// survey comes every 4th tick), to size the next buffer in one go
+    dg_len: [u32; 4],
     /// `--fan viewer`: slots visible as of this viewer's last turn;
     /// `--fan history`: slots met off-turn as new joiners since the last survey
     seen: Vec<u32>,
@@ -180,6 +186,8 @@ pub struct World {
     prev_states: Vec<u8>,
     move_seq: Vec<u32>,
     names: Vec<String>,
+    /// `--info-table`: each slot's INFO frame, pre-encoded at join
+    info: Vec<fan::InfoRow>,
     /// core terrain layer (0 on foot, 1 driving on an avenue, 2 flying)
     layers: Vec<u8>,
     dirs: Vec<(f32, f32)>, // movement direction (hot copy of Player::dir)
@@ -302,6 +310,10 @@ struct FanCtx<'a> {
     joined: &'a [u32],
     retired: &'a [(u32, u32, u32)],
     simd: bool,
+    /// `--build-fast`
+    fast: bool,
+    /// `--info-table`: pre-encoded INFO frames by slot (empty when off)
+    info: &'a [fan::InfoRow],
 }
 
 impl World {
@@ -321,6 +333,7 @@ impl World {
             prev_states: Vec::new(),
             move_seq: Vec::new(),
             names: Vec::new(),
+            info: Vec::new(),
             layers: Vec::new(),
             dirs: Vec::new(),
             chat_idx: Vec::new(),
@@ -341,7 +354,7 @@ impl World {
             retired: Vec::new(),
             riders: Vec::new(),
             busy: (0, 0, 0),
-            fan: fan::Cfg { by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false },
+            fan: fan::Cfg { by_viewer: false, by_history: false, by_socket: false, chunks: 1, pin: false, simd: false, prefetch: false, zsort: false, keep: 155.0, narrow: true, direct: true, cell_order: false, build_fast: false, info_table: false },
             next_id: 1,
             conn_slot: HashMap::new(),
             pending: HashMap::new(),
@@ -389,6 +402,7 @@ impl World {
             self.prev_states.push(0);
             self.move_seq.push(0);
             self.names.push(String::new());
+            self.info.push(fan::InfoRow::NONE);
             self.layers.push(0);
             self.dirs.push((0.0, 0.0));
             self.chat_idx.push(NONE);
@@ -417,6 +431,9 @@ impl World {
         self.prev_states[slot] = self.states[slot];
         self.move_seq[slot] = 0;
         self.names[slot] = name;
+        if self.fan.info_table {
+            self.info[slot] = fan::InfoRow::new(id, &self.names[slot]);
+        }
         self.layers[slot] = terrain::LAYER_FOOT;
         self.dirs[slot] = (0.0, 0.0);
         self.chat_idx[slot] = NONE;
@@ -831,6 +848,8 @@ impl World {
             joined: &self.joined,
             retired: &self.retired,
             simd: self.fan.simd,
+            fast: self.fan.build_fast,
+            info: if self.fan.info_table { &self.info } else { &[] },
         };
         let (peers, cfg) = (&self.peers, self.fan);
         let one = |v: usize, view: &mut View| -> u64 {
@@ -959,7 +978,15 @@ fn fan_one(v: usize, view: &mut View, c: &FanCtx, peer: &Peer, bchunks: &[Arc<Ve
         let tl = &mut *tl.borrow_mut();
         if let (true, Peer::Udp(s)) = (cfg.direct, peer) {
             let mut dg = crate::udp::Dgrams::new(c.tick);
+            let phase = (c.tick % 4) as usize;
+            if cfg.build_fast {
+                // as big as 4 ticks ago (same survey phase): no regrowth while building
+                dg.reserve(view.dg_len[phase] as usize);
+            }
             fan::build_any(cfg, v, view, c, tl, &mut dg);
+            if cfg.build_fast {
+                view.dg_len[phase] = dg.byte_len() as u32;
+            }
             let n = crate::udp::send_tick_direct(s, &view.events, bchunks, &view.out, dg, c.tick, stats);
             view.events.clear();
             view.out.clear();

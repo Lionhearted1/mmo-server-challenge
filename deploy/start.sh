@@ -6,7 +6,7 @@ cd "${GAME_DIR:-/app/game}"
 BIN="${BIN_DIR:-/app/bin}"
 HOTSPOT_SEED="${HOTSPOT_SEED:-$(od -An -N8 -tu8 /dev/urandom | tr -d ' ')}" \
   "$BIN/tide-server" --bind 127.0.0.1 --port "${GAME_PORT:-7000}" --ports 16 --transport udp --terrain terrain.txt \
-  --fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort &
+  --fan history --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --tx-lean --build-fast --info-table &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT INT TERM
 sleep 1

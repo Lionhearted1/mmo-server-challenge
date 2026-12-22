@@ -17,7 +17,7 @@ import { Duels } from './duels.js';
 import { wallGrid, wallOwners, cellOf } from './city.js';
 import { N as CITY_N, VENUES } from '../render/cityplan.js';
 import { lookFromName } from '../render/looks.js';
-import { showTutorial, tutorialSeen, helpButton } from '../render/tutorial.js';
+import { showTutorial, tutorialSeen, helpButton, preloadTutorials } from '../render/tutorial.js';
 import { installRideApp } from '../render/rideapp.js';
 import { HQScene } from '../render/HQScene.js';
 import { setDayLength } from '../render/shaders.js';
@@ -25,6 +25,7 @@ import { EmoteBar } from '../render/emotes.js';
 import { MEMES } from '../render/memes.js';
 import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor, smoothVehicleTime, rideReady } from '../render/rides.js';
 import { Replay } from './replay.js';
+import { Boot } from '../render/boot.js';
 
 const titleCase = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const SHOP = { FURNITURE: 0, CONSUMABLE: 1 }, STAFF_OP = { FIRE: 0, HIRE: 1, GHOST: 2 }, LAND_NEAR = 24;
@@ -34,18 +35,24 @@ const COLD_EMAIL = ['Left on read.', 'A polite "not a fit right now".', 'They wa
 
 class App {
   async boot() {
-    this.cfg = await (await fetch('/data/ceo.json')).json();
+    const boot = new Boot({ config: 1, city: 6, fonts: 0.5, tutorials: 4, 'hq catalog': 0.5, icons: 0.5, sounds: 1, hq: 1 });   // the start screen (index.html): its bar follows these downloads, then it opens onto the city
+    this.cfg = await boot.track('config', 1, fetch('/data/ceo.json').then(r => r.json()));
     this.rules = new Rules(this.cfg);
     setDayLength(this.cfg.client.day_minutes);
     this.ranks = this.cfg.ranks;
     this.game = new Phaser.Game({ type: Phaser.AUTO, parent: 'game', backgroundColor: '#1d2b3a', pixelArt: true, roundPixels: true,
       scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight }, scene: [CityScene] });
     this.game.scene.add('PitchScene', PitchScene); this.game.scene.add('PoachScene', PoachScene); this.game.scene.add('HQScene', HQScene);
-    this.hqCat = await (await fetch('assets/hq_catalog.json')).json(); this.hqItems = this.cfg.shop.items.map(i => i.id);
+    boot.follow('city', 6, () => this.city?.plan ? 1 : Math.min(0.95, this.city?.load?.progress || 0));
+    boot.track('fonts', 0.5, document.fonts?.ready);
+    preloadTutorials(boot.part('tutorials', 4));
+    this.hqCat = await boot.track('hq catalog', 0.5, fetch('assets/hq_catalog.json').then(r => r.json())); this.hqItems = this.cfg.shop.items.map(i => i.id);
     this.thumbs = {}; this.loadThumbs();
     this.ui = new UI({ base: 'assets/' });
     this.hud = new Hud({ base: 'assets/', ui: this.ui });
     this.screens = new Screens({ ui: this.ui });
+    boot.track('icons', 0.5, Promise.all([this.ui.atlas, this.ui.iconsReady].filter(Boolean)));
+    boot.track('sounds', 1, sfx.raw);   // undefined when the browser has no Web Audio: done at once
     this.chat = new Chat({ base: 'assets/', maxBytes: this.cfg.chat.max_bytes, cooldownMs: this.cfg.chat.cooldown_ticks * TICK_MS });
     this.hud.attachChat(this.chat);
     this.net = new Net();
@@ -69,7 +76,8 @@ class App {
     this.minimap = new Minimap(this.city.plan, this.miniEl);
     this.walls = wallGrid(this.city.plan); this.wallOwner = wallOwners(this.city.plan);
     this.city.setNames({ near: 90, max: 12 });
-    this.city.setClock(() => this.vehicleTime ?? this.clock());
+    // The title tour runs before a player has joined and started receiving server ticks.
+    this.city.setClock(() => this.me.id ? (this.vehicleTime ?? this.clock()) : (this.tour ?? 0));
     this.surge = installRideApp(this.hud, {
       plan: () => this.city.plan, me: () => ({ x: this.me.rx, y: this.me.ry }), ride: () => this.ride,
       clock: () => this.vehicleTime ?? this.clock(), base: 'assets/',
@@ -91,7 +99,12 @@ class App {
     addEventListener('pointerdown', e => { this.downOnWorld = e.target === this.game.canvas; }, true);
     this.city.events.on('player-click', id => this.downOnWorld && this.inspect(id));
     this.city.events.on('opp-click', i => this.downOnWorld && this.clickOpp(this.opps[i]));
-    this.title();
+    // the HQ art used to load after you entered the city; now the start screen waits for it (the poach music still
+    // downloads after you join, in warmUp, so it doesn't slow the start screen)
+    { const sc = this.city; if (!sc.textures.exists('hq')) { sc.load.atlas('hq', 'assets/hq.png', 'assets/hq.json'); sc.load.json('hq_catalog', 'assets/hq_catalog.json'); sc.load.start(); } }
+    boot.follow('hq', 1, () => this.city.textures.exists('hq') ? 1 : 0);
+    await boot.ready(25000);
+    await boot.reveal(() => this.title({ intro: true }));   // the name card drops in as the iris opens
   }
 
   get city() { return this.game.scene.getScene('CityScene'); }
@@ -109,11 +122,11 @@ class App {
 
   // ------------------------------------------------------------ title and connection
 
-  async title() {
+  async title({ intro = false } = {}) {
     this.onTitle = true; this.gameUi(false); this.city.setMe(-1); this.city.setPlayers([]);
     let name = localStorage.getItem('agiisherebro.name') || '', look;
     for (;;) {
-      const shown = this.screens.title({ name, version: 'v0.2' });
+      const shown = this.screens.title({ name, version: 'v0.2', intro }); intro = false;
       ({ name, look } = await shown);
       const problem = this.rules.nameProblem(name);
       if (!problem) break;

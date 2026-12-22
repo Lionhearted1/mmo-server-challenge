@@ -39,6 +39,10 @@
 //!   --exit-file P  exit cleanly once file P exists (for PGO training runs)
 //!   --rx-batch N  receive with recvmmsg, N datagrams per call (default 0: one recv_from each)
 //!   --tx-wait-us N  a full send buffer is waited for N µs, up to 4 times per batch (default 2000)
+//!   --tx-lean     UDP: leaner send path, same bytes: presized pooled STATE buffers, clients over
+//!                 --gso-segs sent as slices of their buffers (no copy), reliable bodies in a
+//!                 per-session arena (no allocation per message), inline reliable messages
+//!                 written in place. Buffer parts apply only with inline sending (no --senders/--pace/--send after)
 //!   --keep R      leave radius 150-155 for the stagger fan-outs (default 155)
 
 mod game;
@@ -94,6 +98,9 @@ fn main() {
     let rx_batch: usize = arg("--rx-batch").and_then(|s| s.parse().ok()).unwrap_or(0).min(1024);
     let tx_wait_us: u64 = arg("--tx-wait-us").and_then(|s| s.parse().ok()).unwrap_or(2000).min(10_000);
     udp::set_io_tuning(rx_batch, tx_wait_us);
+    if std::env::args().any(|a| a == "--tx-lean") {
+        udp::set_tx_lean(udp::LEAN_DEFAULT);
+    }
     let simd_level = simd::init(arg("--simd-level").as_deref().unwrap_or("auto"));
     let pace: Option<(u64, u64)> = arg("--pace").and_then(|v| {
         let (a, b) = v.split_once('-')?;

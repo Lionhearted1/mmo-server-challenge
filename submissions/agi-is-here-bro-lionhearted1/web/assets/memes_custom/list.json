@@ -14,5 +14,14 @@
  { "file": "he-hid-for-30-years-crude.png", "id": "hid_30_years", "moods": ["neutral", "behind"], "caption": "STILL IN STEALTH" },
  { "file": "iq-too-high-crude.png", "id": "iq_high", "moods": ["cheer", "win"], "caption": "AN IQ TOO HIGH?" },
  { "file": "larp-meter-crude.png", "id": "larp", "moods": ["gasp", "lose"], "caption": "LARP METER SNAPPED" },
- { "file": "why-is-he-telling-the-truth-crude.png", "id": "truth", "moods": ["lose", "gasp"], "caption": "WHY IS HE TELLING TRUTH" }
+ { "file": "why-is-he-telling-the-truth-crude.png", "id": "truth", "moods": ["lose", "gasp"], "caption": "WHY IS HE TELLING TRUTH" },
+ { "file": "looks-at-larp-cat.png", "id": "looks_at_larp", "moods": ["gasp", "behind"], "caption": "*LOOKS AT LARP*" },
+ { "file": "meow-habib-disappointed-cat.png", "id": "disappointed", "moods": ["lose", "behind"], "caption": "DISAPPOINTED" },
+ { "file": "meow-habib-impressed-cat.png", "id": "impressed", "moods": ["win", "cheer"], "caption": "IMPRESSED" },
+ { "file": "please-bro-agi-cat.png", "id": "please_bro", "moods": ["behind", "neutral"], "caption": "JUST $20B MORE BRO" },
+ { "file": "shorts-is-that-way-cat.png", "id": "shorts_that_way", "moods": ["neutral", "ahead"], "caption": "SHORTS IS THAT WAY" },
+ { "file": "trash-vs-garbage.png", "id": "trash_vs_garbage", "moods": ["lose", "behind"], "caption": "TRASH VS GARBAGE" },
+ { "file": "trash-vs-treasure.png", "id": "trash_vs_treasure", "moods": ["ahead", "win"], "caption": "TRASH VS TREASURE" },
+ { "file": "treasure-vs-treasure.png", "id": "treasure_vs_treasure", "moods": ["win", "cheer"], "caption": "TREASURE VS TREASURE" },
+ { "file": "yelling-at-cat-cat.png", "id": "yelling_cat", "moods": ["gasp", "neutral"], "caption": "YELLING AT CAT" }
 ]
