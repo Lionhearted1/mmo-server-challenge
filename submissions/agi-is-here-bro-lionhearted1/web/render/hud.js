@@ -113,7 +113,7 @@ const CSS = base => `
 @media (max-width:620px){.hc-mkt,.hc-hq,.hc-scam{grid-template-columns:1fr}.hc-tape{max-height:80px}.hc-chip{height:30px}.hc-chip .ico{width:24px;height:24px}}
 `;
 const CHART_LICENCE = new URL('../lib/LIGHTWEIGHT-CHARTS-LICENSE.txt', import.meta.url).href;
-const RANKS = ['Garage Prompt Bro', 'Seed-Stage Hustler', 'Buzzword Baron', 'Unicorn Mogul', 'AGI Overlord'];
+const RANKS = ['Garage Prompt Bro', 'Seed-Stage Hustler', 'Buzzword Rizzler', 'Unicorn Glazer', 'AGI Overlord'];
 
 export class Hud extends EventTarget {
   constructor({ base = 'assets/', parent = document.body, ui = null } = {}) {

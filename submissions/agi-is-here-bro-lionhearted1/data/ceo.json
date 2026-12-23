@@ -4,8 +4,8 @@
   "ranks": [
     { "title": "Garage Prompt Bro", "min_rp": 0, "stars": 3 },
     { "title": "Seed-Stage Hustler", "min_rp": 100, "stars": 3 },
-    { "title": "Buzzword Baron", "min_rp": 500, "stars": 4 },
-    { "title": "Unicorn Mogul", "min_rp": 1500, "stars": 4 },
+    { "title": "Buzzword Rizzler", "min_rp": 500, "stars": 4 },
+    { "title": "Unicorn Glazer", "min_rp": 1500, "stars": 4 },
     { "title": "AGI Overlord", "min_rp": 4500, "stars": 5, "star_rp": 2500 }
   ],
 
@@ -70,16 +70,28 @@
         "Hyper-scaling synergy!",
         "Proprietary MoE architecture!",
         "We are pre-revenue and proud!",
-        "Dinner reservations, but with AI!"
+        "Dinner reservations, but with AI!",
+        "We replaced our toaster with AI!",
+        "AGI is now only 6 months away",
+        "We hate open source models",
+        "We pay streamers to vibe code",
+        "Our coffee mug has a neural net!",
+        "We put AI inside our elevator!"
       ],
       "bad": [
         "We deeply value user privacy...",
         "We want modest, ethical profits.",
         "We will never replace workers.",
         "Our model needs user consent.",
-        "We pay our taxes."
+        "We pay our taxes.",
+        "We open-sourced all our weights.",
+        "We actually turned a profit.",
+        "We are giving GPUs to gamers!",
+        "Our servers are paid off.",
+        "We hired a normal CFO.",
+        "Our prices are very reasonable"
       ],
-      "fatal": ["Honestly, we have no moat.", "The demo was pre-recorded.", "It is just an API wrapper.", "Our AGI is three interns."],
+      "fatal": ["Honestly, we have no moat.", "The demo was pre-recorded.", "It is just an API wrapper.", "Our AGI is three interns.", "We accidentally became profitable.", "Free RAM for everyone"],
       "_comment": "win: the CEO's line on a won pitch. cheers / gasps: what the crowd shouts (1-50 lines each). banners: the big toasts at key moments. memes: which meme pops at each key moment (ids from web/assets/memes_custom/list.json). All 1-40 plain characters (no emoji).",
       "win": "...and that is why we are AGI.",
       "cheers": [
@@ -90,9 +102,11 @@
         "TO THE MOON!",
         "IS IT AGENTIC?",
         "SAY AGI AGAIN!",
-        "FOMO!!"
+        "FOMO!!",
+        "SWARM IT!!",
+        "NO OPEN SOURCE!!"
       ],
-      "gasps": ["GASP!", "BOO!", "SELL!", "YIKES!", "RUG PULL!", "SO... A WRAPPER?", "WHAT IS THE MOAT?", "MY LPS!", "DOWN ROUND!", "WAIT, WHAT?"],
+      "gasps": ["GASP!", "BOO!", "SELL!", "YIKES!", "RUG PULL!", "SO... A WRAPPER?", "WHAT IS THE MOAT?", "MY LPS!", "DOWN ROUND!", "WAIT, WHAT?", "PROFITS?! EW!", "OPEN WEIGHTS?!", "FREE RAM?!", "ACTUAL REVENUE?!"],
       "banners": { "seed": "SEED ROUND CLOSED!", "series_a": "SERIES A CLOSED!", "flat": "FLAT ROUND...", "larpgod": "LARPGOD!" },
       "memes": { "seed": "cinema", "series_a": "gigachad", "flat": "smile_cry", "larpgod": "larp_meter", "win": "peak" }
     }
