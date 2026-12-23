@@ -5,8 +5,8 @@
 export const DEFAULT_RANKS = [
   { title: 'Garage Prompt Bro', min_rp: 0, stars: 3 },
   { title: 'Seed-Stage Hustler', min_rp: 100, stars: 3 },
-  { title: 'Buzzword Baron', min_rp: 600, stars: 4 },
-  { title: 'Unicorn Mogul', min_rp: 2500, stars: 4 },
+  { title: 'Buzzword Rizzler', min_rp: 600, stars: 4 },
+  { title: 'Unicorn Glazer', min_rp: 2500, stars: 4 },
   { title: 'AGI Overlord', min_rp: 8000, stars: 5, star_rp: 4000 },   // top rank: one more star every star_rp
 ];
 /** What rank points are called in the HUD, cards and leaderboard (the game calls them LARP points). */
