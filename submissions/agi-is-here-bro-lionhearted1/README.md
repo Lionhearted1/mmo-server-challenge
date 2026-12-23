@@ -1,6 +1,6 @@
 # AGI is here, bro
 
-**In this town, everybody is a LARPer.** A top-down city MMO about startup culture at its loudest: everyone starts as a **Garage Prompt Bro** and LARPs their way up to **AGI Overlord**. Pitch VCs, poach rival employees, duel other founders in typing races and trade the `$SCAM` token, while the whole server chases the next Demo Day.
+**In this town, everybody is a LARPer.** They start as **Garage Prompt Bros** and play-act their way up the corporate ladder, pitching VCs, poaching rival talent, dueling founders in typing races, and trading the `$SCAM` token while the whole server chases the next Demo Day, working towards reaching the ranks of **AGI Overlord**.
 
 Built on the challenge's core protocol, forking the Tidepool reference server (Rust).
 
