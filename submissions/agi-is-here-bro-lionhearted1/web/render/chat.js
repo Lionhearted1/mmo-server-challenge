@@ -5,6 +5,8 @@
 //   const chat = new Chat({ base: 'assets/' }); chat.addEventListener('send', e => sendChat(e.detail.text));
 //   chat.push({ id, from: 'Chad', text: 'hi', rank: 2 })   ('inspect' { id } when a name is clicked)      chat.push({ text: 'Demo Day moved!', kind: 'system' })
 //   chat.open() / chat.close() / chat.isTyping  (ignore game keys while typing)
+// Chat reaches players within 150 units (the server's view radius), so the idle hint says "nearby players".
+// Enter sends and closes, Esc or an empty Enter closes, and clicking anywhere outside the box closes it.
 const enc = new TextEncoder();
 export const bytes = s => enc.encode(s).length;
 /** Cut a string to at most max UTF-8 bytes without splitting a character. */
@@ -17,16 +19,19 @@ const CSS = base => `
 .cc{position:fixed;right:10px;top:var(--cc-top,262px);z-index:19;width:var(--cc-w,240px);font:16px KenneyPixel,monospace;color:#fff;-webkit-font-smoothing:none}
 .cc-log{max-height:150px;overflow-y:auto;padding:4px 6px;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;scrollbar-color:#52607c transparent;
   background:rgba(38,43,68,.55);border:2px solid transparent;transition:background .2s}
-.cc.on .cc-log,.cc:hover .cc-log{background:rgba(38,43,68,.92);border-color:#3f2631}
+.cc.on .cc-log,.cc:hover .cc-log{background:rgba(38,43,68,.92);border-color:#3f2631} .cc.on .cc-log{border-color:#fdbe53}
 .cc-m{line-height:14px;word-wrap:break-word;text-shadow:1px 1px 0 #3f2631;transition:opacity .6s}
 .cc-m .n{font-family:KenneyMini} .cc-m.sys{color:#fdbe53} .cc-m.old{opacity:.0} .cc.on .cc-m.old,.cc:hover .cc-m.old{opacity:1}
 .cc-row{display:none;gap:4px;margin-top:4px} .cc.on .cc-row{display:flex}
 .cc-in{flex:1;height:30px;padding:0 6px;background:#1d2b3a;border:2px solid #3f2631;box-shadow:inset 0 0 0 2px #52607c;color:#fff;font:16px KenneyPixel,monospace;outline:none}
-.cc-in:focus{box-shadow:inset 0 0 0 2px #fdbe53}
+.cc-in:focus{border-color:#fdbe53;box-shadow:inset 0 0 0 2px #e38628,0 0 0 2px #3f2631}
 .cc-send{position:relative;overflow:hidden;width:56px;height:34px;background:#479f4a;border:2px solid #3f2631;color:#fff;font:16px KenneyMini;cursor:pointer}
 .cc-send:disabled{background:#4a5773;color:#8b9bb4;cursor:default} .cc-send i{position:absolute;left:0;bottom:0;height:3px;background:#fdbe53}
 .cc-info{display:none;justify-content:space-between;margin-top:2px;color:#8b9bb4;font:16px KenneyPixel} .cc.on .cc-info{display:flex}
-.cc-info .over{color:#ff706d} .cc-hint{color:#8b9bb4;font:16px KenneyPixel;margin-top:2px} .cc.on .cc-hint{display:none}
+.cc-info .over{color:#ff706d} .cc-hint{color:#8b9bb4;font:16px KenneyPixel;margin-top:2px;text-shadow:1px 1px 0 #3f2631} .cc.on .cc-hint{display:none}
+.cc-typing{display:none;margin-top:4px;padding:2px 6px;background:#fdbe53;border:2px solid #3f2631;color:#3f2631;font:16px KenneyPixel;animation:cc-pulse 1.2s steps(2) infinite}
+.cc.on .cc-typing{display:block} @keyframes cc-pulse{50%{background:#e38628}}
+@media (prefers-reduced-motion:reduce){.cc-typing{animation:none}}
 `;
 
 export class Chat extends EventTarget {
@@ -34,8 +39,8 @@ export class Chat extends EventTarget {
     super(); Object.assign(this, { maxBytes, cooldownMs, repeatMs, keep }); this.last = 0; this.lastText = ''; this.lastTextAt = 0; this.messages = [];
     const st = document.createElement('style'); st.textContent = CSS(base); document.head.appendChild(st);
     this.el = document.createElement('div'); this.el.className = 'cc';
-    this.el.innerHTML = `<div class="cc-log"></div><div class="cc-row"><input class="cc-in" maxlength="${maxBytes}" placeholder="Say something..." autocomplete="off" spellcheck="false">
-      <button class="cc-send">SEND<i></i></button></div><div class="cc-info"><span class="why"></span><span class="cnt"></span></div><div class="cc-hint">ENTER to chat</div>`;
+    this.el.innerHTML = `<div class="cc-log"></div><div class="cc-typing">Typing… Enter to send · Esc to close</div><div class="cc-row"><input class="cc-in" maxlength="${maxBytes}" placeholder="Say something..." autocomplete="off" spellcheck="false">
+      <button class="cc-send">SEND<i></i></button></div><div class="cc-info"><span class="why"></span><span class="cnt"></span></div><div class="cc-hint">Press Enter to chat with nearby players</div>`;
     parent.appendChild(this.el);
     this.log = this.el.querySelector('.cc-log'); this.input = this.el.querySelector('.cc-in'); this.btn = this.el.querySelector('.cc-send');
     this.cnt = this.el.querySelector('.cnt'); this.why = this.el.querySelector('.why'); this.bar = this.btn.querySelector('i');
@@ -46,7 +51,11 @@ export class Chat extends EventTarget {
       if (e.key === 'Escape') { e.preventDefault(); this.close(); }
     });
     this.input.addEventListener('keyup', e => e.stopPropagation());
+    this.btn.addEventListener('mousedown', e => e.preventDefault());   // keep the focus, so the blur below doesn't close the box first
     this.btn.addEventListener('click', () => this.send());
+    this.input.addEventListener('blur', () => this.el.classList.remove('on'));   // focus gone (tab, click elsewhere): look closed too
+    // the game canvas keeps focus on clicks, so a click anywhere outside the box closes it
+    document.addEventListener('pointerdown', e => { if (this.el.classList.contains('on') && !this.el.contains(e.target)) this.close(); }, true);
     this.log.addEventListener('click', e => { const w = e.target.closest('[data-who]'); if (w) return this.dispatchEvent(new CustomEvent('inspect', { detail: { id: w.dataset.who } })); this.open(); });
     const tick = () => { this.refresh(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
   }

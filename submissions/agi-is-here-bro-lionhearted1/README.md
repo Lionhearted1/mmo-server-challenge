@@ -17,6 +17,40 @@ Built on the challenge's core protocol, forking the Tidepool reference server (R
 
 Rank comes from LP; cash buys furniture, staff, rides and consumables. Most numbers are in `data/ceo.json`. There are no accounts or saves: progress lives in server memory for your session only, and reconnecting starts you fresh. The browser remembers only your name and settings.
 
+**A progression game with idle income.** Your HQ staff and furniture keep earning while you roam (up to 20 minutes before you need to collect), but rank only comes from playing: pitching, poaching and dueling. A full climb from Garage Prompt Bro to AGI Overlord takes about **1-2 hours**. The numbers were tuned with an economy simulator; the first rank-up comes quickly by design, and the climb steepens from there.
+
+| Rank | LP needed |
+|---|---|
+| Garage Prompt Bro | 0 |
+| Seed-Stage Hustler | 100 |
+| Buzzword Rizzler | 500 |
+| Unicorn Glazer | 1,500 |
+| AGI Overlord | 4,500 |
+
+**Tips from the dev**
+
+- **Go to Demo Day.** Pitches, raids and duels started there pay 2-3x the usual rewards.
+- **Play where the people are.** Duels need an opponent, and beating a higher-ranked founder pays more LP.
+- **Invest in `$SCAM`.** It's one market shared by the whole server, so it gets wilder as more players join. Buy in and hope you don't get rugged.
+
+## Play it locally
+
+Build and start the server from this folder (macOS uses port 7000 for AirPlay, so use 7100):
+
+```bash
+./build.sh
+PORT=7100 HOTSPOT_SEED=42 ./run.sh
+```
+
+Then, from the repo root, build and start the challenge's WebSocket bridge, which serves the browser client:
+
+```bash
+cargo build --release -p tide-bridge
+TIDE_SERVER=127.0.0.1:7100 ./target/release/tide-bridge --listen 127.0.0.1:8090 --web submissions/agi-is-here-bro-lionhearted1/web --data submissions/agi-is-here-bro-lionhearted1/data
+```
+
+Open http://127.0.0.1:8090.
+
 ## Stack
 
 - **Server:** Rust (`crates/server`, `crates/common`), a fork of the Tidepool reference server. UDP on ports `PORT..PORT+15`, 20 Hz ticks.
