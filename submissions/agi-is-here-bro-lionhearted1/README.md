@@ -1,6 +1,6 @@
 # AGI is here, bro
 
-A top-down city MMO about startup culture at its loudest. You start as a **Garage Prompt Bro** and LARP your way up to **AGI Overlord**: pitch VCs, poach rival employees, duel other founders in typing races and trade the `$SCAM` token, while the whole server chases the next Demo Day.
+**In this town, everybody is a LARPer.** A top-down city MMO about startup culture at its loudest: everyone starts as a **Garage Prompt Bro** and LARPs their way up to **AGI Overlord**. Pitch VCs, poach rival employees, duel other founders in typing races and trade the `$SCAM` token, while the whole server chases the next Demo Day.
 
 Built on the challenge's core protocol, forking the Tidepool reference server (Rust).
 
@@ -51,7 +51,7 @@ The per-tick fan-out (who sees whom, building every player's snapshot) dominates
 
 Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 2 --split chunks --chunks 16 --prefetch --zsort --tx-lean --build-fast --info-table`. Under `--fan v3`, the receive flags, `--split chunks --chunks 16` and `--gso-segs 46` apply; the others only tune the earlier fan-outs and are kept as tested. v3 always prefetches, picks AVX2 when the CPU has it, and sends in batches of up to 256 KB or 64 clients.
 
-**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). Fan-out v3 is pending an official run.
+**Official benchmark (original submission): 23,000 players** (5-minute hold, tick p95 30 ms, p99 36 ms, visibility 100%). With fan-out v3, the official ramp reached **28,000 players** (p95 11 ms, p99 18 ms); its 5-minute holds are pending a rerun.
 
 **Measured** on a Ryzen 9 4900H laptop under WSL2, with the server and the bots sharing the machine: with fan-out v3, 13,000 players passed 9 of 10 five-minute holds (tick p99 34-69 ms on the passes; the one fail had p95 50 ms, at the limit), with zero missed ticks and 100% visibility. On the same build and night, `--steady` (the earlier fan-out with the same send order) also passed 2 of 2 (p99 52-83 ms), and v3's mean fan-out time was about 14% lower (28.3-28.4 ms against 32.4-33.8). At 13,500 the one v3 hold was voided because the bots ran out of CPU (tick p95 50 ms there, at the limit).
 
@@ -70,7 +70,7 @@ Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 
 
 ## Conformance
 
-- Passes the official conformance check (`tide-bot --mode check`; v3: CONFORMANT at 200 players). The original submission passed the official benchmark's checks; v3 is pending an official run.
+- Passes the official conformance check (`tide-bot --mode check`; v3: CONFORMANT at 200 players). The original submission passed the official benchmark's checks; v3 passed the official conformance check and ramp, and its holds are pending a rerun.
 - No special-casing: bots and human players go through the same code and receive the same messages.
 - (A possible nice-to-have we left out for now: skipping a tick's send when the server runs late, which stays within the rules' 0.5% missed-tick budget. We asked the organizer about it in [issue #21](https://github.com/arjaythedev/mmo-server-challenge/issues/21) and will only consider it if they confirm; no answer as of 23 Dec 2026.)
 
@@ -83,3 +83,5 @@ Flags (`run.sh`): `--fan v3 --rx 2 --simd --gso-segs 46 --batch 16 --rx-pace-ms 
 ## Licence
 
 The code and our own assets, including the hand-drawn meme emotes, are MIT (`LICENSE`). Third-party assets (the art packs, the libraries, the poach music and the crowd sounds) keep their own licences, listed in `web/assets/CREDITS.md`.
+
+**Reusing our work:** if you copy our code or take ideas from it, please credit this entry (*AGI is here, bro*, PR #20). For copied code, the MIT licence already requires keeping our copyright notice; for ideas, a one-line mention is all we ask.
