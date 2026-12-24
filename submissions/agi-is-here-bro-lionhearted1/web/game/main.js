@@ -22,6 +22,7 @@ import { installRideApp } from '../render/rideapp.js';
 import { HQScene } from '../render/HQScene.js';
 import { setDayLength } from '../render/shaders.js';
 import { EmoteBar } from '../render/emotes.js';
+import { installPhone } from '../render/phone.js';
 import { MEMES } from '../render/memes.js';
 import { onMainRoad, roadPath, rideState, rideEnd, vehicleFor, smoothVehicleTime, rideReady } from '../render/rides.js';
 import { Replay } from './replay.js';
@@ -87,6 +88,7 @@ class App {
     this.surge.on('book', b => this.book(b));
     this.emotes = new EmoteBar({ base: 'assets/', blocked: () => this.busy() || this.onTitle });
     this.emotes.addEventListener('emote', e => { const i = MEMES.findIndex(m => m.id === e.detail.meme); if (i >= 0) this.net.emote(i); });
+    installPhone(this);
     this.applySettings(this.screens.settingsNow);
     setInterval(() => {                                    // HQ cash ready counts up on screen: text only, no messages, no rebuild
       const st = this.hqStats, el = this.hud.isOpen && this.hud.tab === 'hq' && (st?.incomePerMin || st?.energyPerHour) && document.querySelector('.hc [data-ready]');
@@ -303,9 +305,9 @@ class App {
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     addEventListener('blur', () => this.keys.clear());
     const el = document.getElementById('game');
-    el.addEventListener('touchstart', e => { const t = e.touches[0]; this.joy = { x0: t.clientX, y0: t.clientY, dx: 0, dy: 0 }; });
-    el.addEventListener('touchmove', e => { const t = e.touches[0]; if (this.joy) { this.joy.dx = t.clientX - this.joy.x0; this.joy.dy = t.clientY - this.joy.y0; } e.preventDefault(); }, { passive: false });
-    el.addEventListener('touchend', () => this.joy = null);
+    el.addEventListener('touchstart', e => { if (this.phone?.on) return; const t = e.touches[0]; this.joy = { x0: t.clientX, y0: t.clientY, dx: 0, dy: 0 }; });
+    el.addEventListener('touchmove', e => { const t = e.touches[0]; if (this.joy && !this.phone?.on) { this.joy.dx = t.clientX - this.joy.x0; this.joy.dy = t.clientY - this.joy.y0; } e.preventDefault(); }, { passive: false });
+    el.addEventListener('touchend', () => { if (!this.phone?.on) this.joy = null; });
     this.promptEl.addEventListener('click', () => this.claimNearest());
   }
 
